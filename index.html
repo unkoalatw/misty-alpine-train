@@ -1,0 +1,4092 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>迷霧高山列車 — 180s Procedural 3D Animation</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23174740'/%3E%3Crect x='4' y='13' width='24' height='9' rx='2' fill='%23dfd7bc'/%3E%3Crect x='6' y='15' width='5' height='4' fill='%23174740'/%3E%3Crect x='13' y='15' width='5' height='4' fill='%23174740'/%3E%3Crect x='20' y='15' width='5' height='4' fill='%23174740'/%3E%3Ccircle cx='10' cy='24' r='2.5' fill='%234d5a63'/%3E%3Ccircle cx='22' cy='24' r='2.5' fill='%234d5a63'/%3E%3C/svg%3E" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #141c21;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    canvas {
+      display: block;
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+    }
+    #err-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      padding: 24px;
+      background: #141c21;
+      color: #e6eef6;
+      font-size: 14px;
+      line-height: 1.6;
+      z-index: 9999;
+      overflow: auto;
+      white-space: pre-wrap;
+    }
+    #hud {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      background: rgba(16, 22, 26, 0.78);
+      border-top: 1px solid rgba(223, 215, 188, 0.22);
+      color: #e6eef6;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      transition: opacity 0.35s ease;
+    }
+    #hud.idle {
+      opacity: 0.0;
+      pointer-events: none;
+    }
+    #hud button {
+      appearance: none;
+      background: rgba(255, 255, 255, 0.06);
+      color: #e6eef6;
+      border: 1px solid rgba(223, 215, 188, 0.30);
+      border-radius: 0;
+      padding: 6px 10px;
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }
+    #hud button:hover {
+      background: rgba(223, 215, 188, 0.16);
+    }
+    #hud-scrub {
+      flex: 1 1 auto;
+      min-width: 80px;
+      height: 18px;
+      accent-color: #dfd7bc;
+      cursor: pointer;
+      border-radius: 0;
+    }
+    #hud-time, #hud-shot {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      color: #dfd7bc;
+    }
+    @media (max-width: 520px) {
+      #hud { gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }
+      #hud button { padding: 6px 8px; }
+      #hud-shot { display: none; }
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+<div id="err-overlay"></div>
+<div id="hud" role="toolbar" aria-label="Playback controls">
+  <button id="hud-play" type="button" aria-label="Play or Pause">PAUSE</button>
+  <button id="hud-replay" type="button" aria-label="Replay">REPLAY</button>
+  <input id="hud-scrub" type="range" min="0" max="180" step="0.1" value="0" aria-label="Timeline" />
+  <span id="hud-time">00:00 / 03:00</span>
+  <span id="hud-shot">S01</span>
+  <button id="hud-audio" type="button" aria-label="Toggle audio">SOUND OFF</button>
+</div>
+<noscript>
+  <div style="position:fixed;inset:0;padding:24px;background:#141c21;color:#e6eef6;font-size:14px;line-height:1.6;">
+    此檢視器不支援 JavaScript，無法執行 Three.js 3D 動畫。<br/>
+    請下載此 HTML 檔案後，以手機的 Safari 或 Chrome（或透過網址伺服器）開啟。
+  </div>
+</noscript>
+<script>
+  (function () {
+    function showErr(msg) {
+      var el = document.getElementById('err-overlay');
+      if (!el) return;
+      el.style.display = 'block';
+      el.textContent = '3D 動畫無法在此環境啟動：\n\n' + msg +
+        '\n\n建議做法：\n1. 請使用支援 WebGL2 與 ES Modules 的瀏覽器（Chrome / Safari）開啟。\n2. 若是在手機「檔案」或雲端預覽中直接點開，內建預覽常會封鎖 JavaScript 或外部 CDN。';
+    }
+    window.addEventListener('error', function (e) {
+      showErr((e && (e.message || (e.error && e.error.message))) || 'Script load error');
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      showErr((e && e.reason && (e.reason.message || String(e.reason))) || 'Unhandled promise rejection');
+    });
+    // Detect if module failed to start within 10s (e.g. CDN blocked or file:// restriction)
+    window.__alpineStartTimer = setTimeout(function () {
+      if (!window.__ALPINE_TRAIN__) {
+        showErr('Three.js 模組載入逾時（無法連線至 cdn.jsdelivr.net，或目前檢視環境阻擋了 ES Module）。');
+      }
+    }, 10000);
+  })();
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// ============================================================================
+// 1. SINGLE SOURCE OF TRUTH (SSOT) CONSTANTS & PRE-ALLOCATED SCRATCH OBJECTS
+// ============================================================================
+
+const WORLD = {
+  // 全域基準高程（右手座標系，+Y 向上，1 unit = 1 meter）
+  TRACK_Y: 24.0,          // 鋼軌「頂面（Wheel Contact Surface）」的世界 Y 座標
+  CANYON_FLOOR_Y: -24.0,  // 峽谷最低谷底高程（橋高精確為 48.0m）
+  RIVER_Y: -21.5,         // 峽谷冰川溪流水面 Y 座標
+  WATER_Y: 20.5,          // 高山湖泊水面 Y 座標（鐵軌高於湖面精確 3.5m）
+  SUN_DIR: [0.06, 0.20, -0.978], // 指向太陽的單位向量（低仰角晨光，位於 -Z 北方）
+
+  // 關鍵結構 X 座標鎖死（Bridge 與 Tunnel 沿 Z = 0 直線佈置）
+  BRIDGE_X_START: -125.0,
+  BRIDGE_X_END:    +25.0, // 橋長精確 150.0m
+  CANYON_CENTER_X: -50.0, // 峽谷中心線（與橋中點對齊）
+  TUNNEL_X_START:  +32.0, // 西側石門（距橋東端保留 7.0m 岩台銜接）
+  TUNNEL_X_END:   +220.0, // 東側石門（直線隧道總長精確 188.0m）
+
+  // 高山湖泊橢圓參數（嚴格位於 z <= -60 且 x >= 0，絕不干擾峽谷或隧道）
+  LAKE_CX: 185.0,
+  LAKE_CZ: -275.0,
+  LAKE_RX: 185.0,
+  LAKE_RZ: 215.0,
+};
+
+const DIM = {
+  // 軌道橫斷面（所有 Y 值皆為「相對於鋼軌頂面 TRACK_Y = 0」的局部座標）
+  GAUGE: 1.435,
+  HALF_GAUGE: 0.7175,
+  RAIL_W: 0.08,
+  RAIL_H: 0.16,           // 鋼軌佔用 local y: [-0.16, 0.00]
+  SLEEPER_W: 2.60,
+  SLEEPER_D: 0.24,
+  SLEEPER_H: 0.14,        // 枕木佔用 local y: [-0.30, -0.16]
+  SLEEPER_STEP: 0.75,     // 每 0.75m 一根枕木
+  BALLAST_TOP_W: 3.60,    // 道碴頂面 local y: -0.30
+  BALLAST_BOT_W: 7.00,    // 道碴底面 local y: -0.95
+  BALLAST_H: 0.65,
+  TRACK_CORRIDOR_HALF_W: 5.5, // 禁止樹木/巨石進入的淨空半寬
+
+  // 復古列車 3 節編組（精確不重疊、不脫節）
+  CAR_W: 2.90,
+  CAR_HALF_W: 1.45,       // 含扶手最大半寬 1.53m
+  WHEEL_R: 0.44,          // 輪心 y = +0.44，輪底精確切齊 y = 0.00（絕不懸空或陷入鋼軌）
+  BOGIE_WHEELBASE: 2.20,
+  CAR_FLOOR_Y: 0.98,      // 高於輪頂 0.88m 保留 0.10m 淨空
+  CAR_BODY_H: 2.55,       // 車簷 y = 3.53
+  ROOF_ARCH_H: 0.25,      // 車頂最高點 y = 3.78
+  HVAC_MAX_Y: 3.98,       // 含空調箱體最高點 y = 3.98
+  LOCO_LEN: 18.6,
+  COACH_LEN: 17.6,
+  COUPLER_GAP: 1.10,      // 折棚連接間隙（寬 1.80m，高 2.40m）
+  BOGIE_OFFSET_LOCO: 6.10,
+  BOGIE_OFFSET_COACH: 5.80,
+
+  // 隧道內部淨空包絡（嚴格保證列車與 Shot 4 攝影機皆零穿壁）
+  TUNNEL_HALF_W: 4.20,     // 內壁總寬 8.40m（列車半寬 1.45m -> 單側淨空高達 2.75m）
+  TUNNEL_WALL_H: 3.20,     // 直立側牆高度（local y: -0.30 至 +3.20）
+  TUNNEL_ARCH_R: 4.20,     // 拱頂半圓半徑（拱頂最高點 local y = +7.40，遠高於列車 3.98m）
+  TUNNEL_PORTAL_THICK: 9.0,// 擋土牆向山體內延伸 9m，徹底封印山體接縫
+
+  // 桁架高架橋尺寸（橋面底頂緊貼枕木底面 local y = -0.30）
+  BRIDGE_DECK_TOP_Y: -0.30,
+  GIRDER_H: 1.90,          // 箱型鋼梁 local y: [-2.20, -0.30]
+  TOWER_TOP_HALF_W: 1.95,  // 塔頂半寬 1.95m（寬 3.9m）
+  TOWER_BATTER: 0.14,      // 每下降 1m 單側外張 0.14m（48m 深處底座半寬 8.67m）
+  TOWER_COUNT: 6,          // 橋跨內均布 6 座鋼塔
+  FOOTING_EMBED: 6.0,      // 混凝土基座必須深入地形地面以下至少 6.0m
+};
+
+// Derived train spacing constants (nose at headDist)
+const CAR_SPECS = [
+  { len: DIM.LOCO_LEN,  bogieOff: DIM.BOGIE_OFFSET_LOCO,  centerBack: DIM.LOCO_LEN * 0.5, isLoco: true },
+  { len: DIM.COACH_LEN, bogieOff: DIM.BOGIE_OFFSET_COACH, centerBack: DIM.LOCO_LEN + DIM.COUPLER_GAP + DIM.COACH_LEN * 0.5, isLoco: false },
+  { len: DIM.COACH_LEN, bogieOff: DIM.BOGIE_OFFSET_COACH, centerBack: DIM.LOCO_LEN + DIM.COUPLER_GAP + DIM.COACH_LEN + DIM.COUPLER_GAP + DIM.COACH_LEN * 0.5, isLoco: false },
+];
+const TOTAL_TRAIN_LEN = DIM.LOCO_LEN + DIM.COUPLER_GAP + DIM.COACH_LEN + DIM.COUPLER_GAP + DIM.COACH_LEN; // 56.0m
+const TOWER_XS = [-102.0, -81.0, -60.0, -39.0, -18.0, 3.0];
+
+// Pre-allocated scratch math objects (ZERO GC inside requestAnimationFrame)
+const UP_VEC = new THREE.Vector3(0, 1, 0);
+const SUN_VEC = new THREE.Vector3(WORLD.SUN_DIR[0], WORLD.SUN_DIR[1], WORLD.SUN_DIR[2]).normalize();
+const DURATION = 180.0;
+const SHOT5A_CAM = [236.0, 31.5, -76.0];
+const SHOT5A_LOOK = [227.0, 26.8, -1.0];
+
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _vLeft = new THREE.Vector3();
+const _vF = new THREE.Vector3();
+const _vR = new THREE.Vector3();
+const _vU = new THREE.Vector3();
+const _camPos = new THREE.Vector3();
+const _camLook = new THREE.Vector3();
+const _camLookA = new THREE.Vector3();
+const _camLookB = new THREE.Vector3();
+const _trainCenter = new THREE.Vector3();
+const _shadowTarget = new THREE.Vector3();
+const _mat4 = new THREE.Matrix4();
+const _quat = new THREE.Quaternion();
+const _color = new THREE.Color();
+const _fogCol = new THREE.Color();
+const _fogColA = new THREE.Color();
+const _fogColB = new THREE.Color();
+
+// Pre-allocated frame structs
+const _frHead = { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() };
+const _frFront = { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() };
+const _frBack = { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() };
+const _frCam = { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() };
+const _frLook = { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() };
+const _frShot1 = { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() };
+
+// ============================================================================
+// 2. DETERMINISTIC MATH, NOISE, HYBRID CurvePath & trackLUT
+// ============================================================================
+
+function clamp(x, lo, hi) { return x < lo ? lo : (x > hi ? hi : x); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function easeInOutCubic(t) {
+  const x = clamp(t, 0, 1);
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+// Seeded PRNG (Mulberry32)
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Deterministic 2D Value Noise + FBM + Ridged Noise
+function hash2(ix, iz) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  n = (n ^ (n >>> 13)) | 0;
+  n = Math.imul(n, 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+function valueNoise2(x, z) {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+  return lerp(lerp(a, b, ux), lerp(c, d, ux), uz);
+}
+function fbm2(x, z, octaves = 5) {
+  let val = 0, amp = 0.5, freq = 1.0, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    val += (valueNoise2(x * freq + i * 17.3, z * freq - i * 31.7) * 2 - 1) * amp;
+    norm += amp;
+    freq *= 2.03;
+    amp *= 0.5;
+  }
+  return val / norm;
+}
+function ridgedFbm2(x, z, octaves = 5) {
+  let val = 0, amp = 0.5, freq = 1.0, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const n = 1.0 - Math.abs(valueNoise2(x * freq + i * 23.1, z * freq + i * 41.9) * 2 - 1);
+    val += n * n * amp;
+    norm += amp;
+    freq *= 2.11;
+    amp *= 0.5;
+  }
+  return val / norm;
+}
+
+// Hybrid CurvePath (strictly tangent-matched with guaranteed straight bridge & tunnel)
+const trackPath = new THREE.CurvePath();
+
+const zone1Curve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(-460, WORLD.TRACK_Y, 118),
+  new THREE.Vector3(-395, WORLD.TRACK_Y, 95),
+  new THREE.Vector3(-325, WORLD.TRACK_Y, 68),
+  new THREE.Vector3(-260, WORLD.TRACK_Y, 28),
+  new THREE.Vector3(-192, WORLD.TRACK_Y, 4),
+  new THREE.Vector3(-156, WORLD.TRACK_Y, 0),
+  new THREE.Vector3(WORLD.BRIDGE_X_START, WORLD.TRACK_Y, 0),
+], false, 'centripetal', 0.4);
+
+const zone23Line = new THREE.LineCurve3(
+  new THREE.Vector3(WORLD.BRIDGE_X_START, WORLD.TRACK_Y, 0),
+  new THREE.Vector3(245.0, WORLD.TRACK_Y, 0)
+);
+
+const zone456Curve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(245.0, WORLD.TRACK_Y, 0.0),
+  new THREE.Vector3(270.0, WORLD.TRACK_Y, 0.0),    // collinear +X tangent lead-out from east portal
+  new THREE.Vector3(296.0, WORLD.TRACK_Y, -14.0),  // gentle easement into lake curve
+  new THREE.Vector3(316.0, WORLD.TRACK_Y, -46.0),
+  new THREE.Vector3(336.0, WORLD.TRACK_Y, -110.0),
+  new THREE.Vector3(359.0, WORLD.TRACK_Y, -180.0),
+  new THREE.Vector3(374.0, WORLD.TRACK_Y, -314.0),
+  new THREE.Vector3(321.0, WORLD.TRACK_Y, -433.0),
+  new THREE.Vector3(218.0, WORLD.TRACK_Y, -495.0),
+  new THREE.Vector3(118.0, WORLD.TRACK_Y, -514.0),
+  new THREE.Vector3(5.0,   WORLD.TRACK_Y, -508.0),
+  new THREE.Vector3(-112.0, WORLD.TRACK_Y, -476.0),
+  new THREE.Vector3(-218.0, WORLD.TRACK_Y, -444.0),
+  new THREE.Vector3(-322.0, WORLD.TRACK_Y, -380.0),
+  new THREE.Vector3(-405.0, WORLD.TRACK_Y, -288.0),
+  new THREE.Vector3(-468.0, WORLD.TRACK_Y, -182.0),
+  new THREE.Vector3(-512.0, WORLD.TRACK_Y, -65.0),
+], false, 'centripetal', 0.4);
+
+trackPath.add(zone1Curve);
+trackPath.add(zone23Line);
+trackPath.add(zone456Curve);
+
+// Build equidistant 3,200-point arc-length lookup table (trackLUT)
+const LUT_COUNT = 3200;
+const D_TRACK_TOTAL = trackPath.getLength();
+const LUT_STEP = D_TRACK_TOTAL / (LUT_COUNT - 1);
+const trackLUT = new Array(LUT_COUNT);
+
+// Ensure exact zero-Frenet-flip world-up orthonormal basis
+const _tTmp = new THREE.Vector3();
+const _pTmp = new THREE.Vector3();
+const z1Len = zone1Curve.getLength();
+const z23Len = zone23Line.getLength();
+const z456Len = zone456Curve.getLength();
+
+for (let i = 0; i < LUT_COUNT; i++) {
+  const s = i * LUT_STEP;
+  const u = clamp(s / D_TRACK_TOTAL, 0, 1);
+  // Sample exact sub-curve to eliminate any CurvePath joint rounding error
+  if (s <= z1Len) {
+    const lu = clamp(s / z1Len, 0, 1);
+    zone1Curve.getPointAt(lu, _pTmp);
+    zone1Curve.getTangentAt(lu, _tTmp);
+  } else if (s <= z1Len + z23Len) {
+    const lu = clamp((s - z1Len) / z23Len, 0, 1);
+    _pTmp.set(lerp(WORLD.BRIDGE_X_START, 245.0, lu), WORLD.TRACK_Y, 0.0);
+    _tTmp.set(1.0, 0.0, 0.0);
+  } else {
+    const lu = clamp((s - z1Len - z23Len) / z456Len, 0, 1);
+    zone456Curve.getPointAt(lu, _pTmp);
+    zone456Curve.getTangentAt(lu, _tTmp);
+  }
+  _pTmp.y = WORLD.TRACK_Y;
+  _tTmp.y = 0;
+  _tTmp.normalize();
+  const R = new THREE.Vector3().crossVectors(_tTmp, UP_VEC).normalize();
+  const U = new THREE.Vector3().crossVectors(R, _tTmp).normalize();
+  trackLUT[i] = {
+    s,
+    u,
+    pos: _pTmp.clone(),
+    T: _tTmp.clone(),
+    R,
+    U,
+  };
+}
+
+// Fast lookup with linear interpolation into pre-allocated outFrame
+function getTrackFrame(distMeters, outFrame) {
+  const d = clamp(distMeters, 0, D_TRACK_TOTAL);
+  const fIdx = d / LUT_STEP;
+  const i0 = Math.min(Math.floor(fIdx), LUT_COUNT - 2);
+  const i1 = i0 + 1;
+  const t = fIdx - i0;
+  const a = trackLUT[i0];
+  const b = trackLUT[i1];
+
+  outFrame.pos.lerpVectors(a.pos, b.pos, t);
+  outFrame.T.lerpVectors(a.T, b.T, t).normalize();
+  outFrame.R.crossVectors(outFrame.T, UP_VEC).normalize();
+  outFrame.U.crossVectors(outFrame.R, outFrame.T).normalize();
+  return outFrame;
+}
+
+// Scan exact arc-length milestones for key structures
+function findDistForStraightX(targetX) {
+  // Inside straight segment [-125, 245], arc length is exact!
+  return z1Len + (targetX - WORLD.BRIDGE_X_START);
+}
+const D_BRIDGE_START = findDistForStraightX(WORLD.BRIDGE_X_START);
+const D_BRIDGE_END   = findDistForStraightX(WORLD.BRIDGE_X_END);
+const D_TUNNEL_START = findDistForStraightX(WORLD.TUNNEL_X_START);
+const D_TUNNEL_END   = findDistForStraightX(WORLD.TUNNEL_X_END);
+const D_STRAIGHT_END = findDistForStraightX(245.0);
+// Dynamically locate exact arc length where track reaches north lake turn (218, -495)
+let z4Len = 630.0;
+{
+  let bestDSq = Infinity;
+  const startS = z1Len + z23Len;
+  for (let i = 0; i < LUT_COUNT; i++) {
+    const e = trackLUT[i];
+    if (e.s < startS) continue;
+    const dx = e.pos.x - 218.0, dz = e.pos.z + 495.0;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDSq) {
+      bestDSq = dSq;
+      z4Len = e.s - startS;
+    }
+  }
+}
+const D_Z4_END       = z1Len + z23Len + z4Len;
+const D_WATERFALL    = D_Z4_END + 245.0; // approx x=-20, z=-505
+const D_STATION      = D_Z4_END + 425.0; // approx x=-188, z=-454 (Alpenhof Timber Station)
+
+// Monotone Cubic Hermite (Fritsch-Carlson) for 180s train head distance schedule
+// Gently slows past Alpenhof Alpine Station around t=136-148s before gliding into twilight valley!
+const TIME_KNOTS = [0.0, 9.5, 14.0, 26.0, 36.0, 46.0, 52.0, 61.0, 69.0, 78.0, 92.0, 106.0, 118.0, 134.0, 150.0, 166.0, 180.0];
+const DIST_KNOTS = [
+  72.0,
+  162.0,
+  204.0,
+  D_BRIDGE_START - 34.0,
+  D_BRIDGE_START + 4.0,
+  D_BRIDGE_START + 108.0,
+  D_TUNNEL_START + 14.0,
+  D_TUNNEL_START + 108.0,
+  D_TUNNEL_END + 2.0,
+  D_TUNNEL_END + 96.0,
+  D_TUNNEL_END + 240.0,
+  D_TUNNEL_END + 382.0,
+  D_Z4_END + 20.0,
+  D_WATERFALL + 48.0,
+  D_STATION + 58.0,
+  D_STATION + 265.0,
+  Math.min(D_STATION + 425.0, D_TRACK_TOTAL - 80.0),
+];
+const DIST_SLOPES = (() => {
+  const n = TIME_KNOTS.length;
+  const d = new Array(n - 1);
+  const m = new Array(n);
+  for (let i = 0; i < n - 1; i++) {
+    d[i] = (DIST_KNOTS[i + 1] - DIST_KNOTS[i]) / (TIME_KNOTS[i + 1] - TIME_KNOTS[i]);
+  }
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1] * d[i] <= 0) m[i] = 0;
+    else m[i] = (d[i - 1] + d[i]) * 0.5;
+  }
+  // Fritsch-Carlson monotonicity clamp
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(d[i]) < 1e-6) {
+      m[i] = 0; m[i + 1] = 0;
+    } else {
+      const a = m[i] / d[i], b = m[i + 1] / d[i];
+      const s = a * a + b * b;
+      if (s > 9.0) {
+        const tau = 3.0 / Math.sqrt(s);
+        m[i] = tau * a * d[i];
+        m[i + 1] = tau * b * d[i];
+      }
+    }
+  }
+  return m;
+})();
+
+function getHeadDist(tSec) {
+  const t = clamp(tSec, 0.0, DURATION);
+  if (t <= TIME_KNOTS[0]) return DIST_KNOTS[0];
+  const last = TIME_KNOTS.length - 1;
+  if (t >= TIME_KNOTS[last]) return DIST_KNOTS[last];
+  let i = 0;
+  while (i < last - 1 && t > TIME_KNOTS[i + 1]) i++;
+  const h = TIME_KNOTS[i + 1] - TIME_KNOTS[i];
+  const u = (t - TIME_KNOTS[i]) / h;
+  const u2 = u * u, u3 = u2 * u;
+  const h00 = 2 * u3 - 3 * u2 + 1;
+  const h10 = u3 - 2 * u2 + u;
+  const h01 = -2 * u3 + 3 * u2;
+  const h11 = u3 - u2;
+  return h00 * DIST_KNOTS[i] + h10 * h * DIST_SLOPES[i] + h01 * DIST_KNOTS[i + 1] + h11 * h * DIST_SLOPES[i + 1];
+}
+
+// Fast spatial lookup for distance to track (ignoring bridge/tunnel if requested)
+const TRACK_SAMPLE_STEP = 4; // every ~2.6m for ultra-fast deterministic queries
+const groundTrackPts = [];
+for (let i = 0; i < LUT_COUNT; i += TRACK_SAMPLE_STEP) {
+  const p = trackLUT[i].pos;
+  groundTrackPts.push({ x: p.x, z: p.z, s: trackLUT[i].s });
+}
+
+const TRACK_GRID_CELL = 25.0;
+const trackGrid = new Map();
+const trackGridGround = new Map();
+function addGridPoint(map, pt) {
+  const gx = Math.floor(pt.x / TRACK_GRID_CELL);
+  const gz = Math.floor(pt.z / TRACK_GRID_CELL);
+  const key = gx * 100003 + gz;
+  let arr = map.get(key);
+  if (!arr) { arr = []; map.set(key, arr); }
+  arr.push(pt);
+}
+for (let i = 0; i < groundTrackPts.length; i++) {
+  const pt = groundTrackPts[i];
+  addGridPoint(trackGrid, pt);
+  if (!(pt.x >= WORLD.BRIDGE_X_START && pt.x <= WORLD.TUNNEL_X_END)) {
+    addGridPoint(trackGridGround, pt);
+  }
+}
+
+function getDistToTrack(x, z, skipBridgeTunnel = false) {
+  const map = skipBridgeTunnel ? trackGridGround : trackGrid;
+  const cx = Math.floor(x / TRACK_GRID_CELL);
+  const cz = Math.floor(z / TRACK_GRID_CELL);
+  let minSq = Infinity;
+  let nearestS = 0;
+  // Fast 3x3 neighbor cell scan (~75m radius)
+  for (let dxC = -1; dxC <= 1; dxC++) {
+    for (let dzC = -1; dzC <= 1; dzC++) {
+      const arr = map.get((cx + dxC) * 100003 + (cz + dzC));
+      if (!arr) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const pt = arr[i];
+        const dx = x - pt.x, dz = z - pt.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minSq) { minSq = dSq; nearestS = pt.s; }
+      }
+    }
+  }
+  if (minSq !== Infinity) return { dist: Math.sqrt(minSq), s: nearestS };
+  // Expand to 5x5 (~125m radius) if outside immediate track neighborhood
+  for (let dxC = -2; dxC <= 2; dxC++) {
+    for (let dzC = -2; dzC <= 2; dzC++) {
+      if (Math.abs(dxC) <= 1 && Math.abs(dzC) <= 1) continue;
+      const arr = map.get((cx + dxC) * 100003 + (cz + dzC));
+      if (!arr) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const pt = arr[i];
+        const dx = x - pt.x, dz = z - pt.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minSq) { minSq = dSq; nearestS = pt.s; }
+      }
+    }
+  }
+  return { dist: minSq === Infinity ? 999.0 : Math.sqrt(minSq), s: nearestS };
+}
+
+// ============================================================================
+// 3. UNIFIED TERRAIN SDF, LAKE MASK & PROP CLEARANCE
+// ============================================================================
+
+function getLakeRNorm(x, z) {
+  const dx = (x - WORLD.LAKE_CX) / WORLD.LAKE_RX;
+  const dz = (z - WORLD.LAKE_CZ) / WORLD.LAKE_RZ;
+  return Math.sqrt(dx * dx + dz * dz);
+}
+
+const _frSt = getTrackFrame(D_STATION, { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() });
+const STATION_POS = _frSt.pos.clone();
+const STATION_T = _frSt.T.clone();
+const STATION_R = _frSt.R.clone(); // points roughly north when heading west
+const _frWf = getTrackFrame(D_WATERFALL, { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() });
+const WATERFALL_POS = _frWf.pos.clone();
+
+function getRiverCenterX(z) {
+  return WORLD.CANYON_CENTER_X + Math.sin(z * 0.015) * 14.0;
+}
+
+function sampleTerrainHeight(x, z) {
+  // 1. Base alpine hillside
+  let h = 22.8 + fbm2(x * 0.0045, z * 0.0045, 5) * 38.0;
+  // Subtle micro terrain character
+  h += fbm2(x * 0.019, z * 0.019, 3) * 3.8;
+
+  // Embrace forest hills on flanks of Zone 1 & east bank of Zone 4
+  if (x < -130) {
+    const z1Lift = smoothstep(28, 170, Math.abs(z - 55)) * 22.0;
+    const backLift = smoothstep(-280, -560, x) * 18.0;
+    h += z1Lift + backLift;
+  }
+  if (x > 390) {
+    h += smoothstep(390, 560, x) * 46.0 + fbm2(x * 0.011, z * 0.011, 3) * 10.0;
+  }
+  // Keep canyon/lake corridor south vista open enough near Shot 3 & Shot 5/6
+  const s3View = (1.0 - smoothstep(100, 210, Math.abs(z - 140))) * (1.0 - smoothstep(55, 130, Math.abs(x + 35)));
+  if (s3View > 0) h = lerp(h, 4.0 + fbm2(x * 0.01, z * 0.01, 2) * 3.5, s3View * 0.85);
+
+  // 2. Zone 2 Canyon deep excavation (high priority)
+  if (z >= -290 && z <= 290 && Math.abs(x - WORLD.CANYON_CENTER_X) < 102) {
+    const q = Math.abs(x - WORLD.CANYON_CENTER_X) / 78.0;
+    const canyonBlend = 1.0 - smoothstep(0.18, 1.0, q);
+    const zFade = 1.0 - smoothstep(200, 285, Math.abs(z));
+    const eff = canyonBlend * zFade;
+    const cliffNoise = fbm2(x * 0.032, z * 0.022, 4) * 5.2;
+    const floorH = WORLD.CANYON_FLOOR_Y + cliffNoise * (0.28 + 0.72 * smoothstep(0.1, 0.7, q));
+    h = lerp(h, floorH, eff);
+
+    // Glacial river channel carved along sinuous path
+    const rx = Math.abs(x - getRiverCenterX(z));
+    const riverCut = (1.0 - smoothstep(6.0, 17.0, rx)) * zFade;
+    if (riverCut > 0) {
+      h = lerp(h, WORLD.CANYON_FLOOR_Y - 1.4, riverCut);
+    }
+
+    // Ensure crisp bridge abutment ledges at west [-138, -120] and east [+18, +38]
+    const westAbut = (1.0 - smoothstep(5.0, 14.0, Math.abs(x + 129.0))) * (1.0 - smoothstep(8.0, 24.0, Math.abs(z)));
+    const eastAbut = (1.0 - smoothstep(5.0, 14.0, Math.abs(x - 27.5))) * (1.0 - smoothstep(8.0, 24.0, Math.abs(z)));
+    const abutBlend = Math.max(westAbut, eastAbut);
+    if (abutBlend > 0) {
+      h = lerp(h, WORLD.TRACK_Y - 0.85, abutBlend);
+    }
+  }
+
+  // 3. Zone 3 Tunnel granite mountain uplift (x ∈ [30, 220], |z| < 78)
+  if (x >= 18 && x <= 236 && Math.abs(z) < 96) {
+    // Taper back sooner at east side so Shot 5a sees the full proud stone portal facade clearly
+    const eastEdge = 216.0 - smoothstep(8.0, 40.0, Math.abs(z)) * 26.0;
+    const xIn = smoothstep(27.5, 42.0, x) * (1.0 - smoothstep(eastEdge - 10.0, eastEdge + 3.0, x));
+    const zIn = 1.0 - smoothstep(12.0, 76.0, Math.abs(z));
+    const ridge = ridgedFbm2(x * 0.016, z * 0.016, 4);
+    const mtnH = WORLD.TRACK_Y + 42.0 + ridge * 46.0 + fbm2(x * 0.04, z * 0.04, 3) * 6.0;
+    const peakMask = Math.pow(Math.max(0, xIn * zIn), 0.72);
+    h = Math.max(h, lerp(h, mtnH, peakMask));
+    // Steep portal face drop right in front of west [25, 31.8] and east [220.2, 232] portals
+    if (Math.abs(z) < 22) {
+      const portalZ = 1.0 - smoothstep(7.5, 22.0, Math.abs(z));
+      const westFace = smoothstep(24.5, 26.5, x) * (1.0 - smoothstep(30.8, 32.8, x));
+      const eastFace = smoothstep(219.2, 221.2, x) * (1.0 - smoothstep(231.0, 236.0, x));
+      const faceCut = Math.max(westFace, eastFace) * portalZ;
+      if (faceCut > 0) {
+        h = lerp(h, WORLD.TRACK_Y - 0.85, faceCut);
+      }
+    }
+  }
+
+  // 4. Zone 4 Alpine lake basin & continuous gravel shoreline
+  const rLake = getLakeRNorm(x, z);
+  if (rLake < 1.38) {
+    if (rLake < 1.0) {
+      const depthBlend = smoothstep(1.0, 0.84, rLake);
+      const lakeFloor = WORLD.WATER_Y - 6.0 + fbm2(x * 0.02, z * 0.02, 3) * 0.8;
+      h = lerp(h, lakeFloor, depthBlend);
+    }
+    if (rLake >= 0.90 && rLake <= 1.06) {
+      const shoreBand = Math.sin(clamp((rLake - 0.90) / 0.16, 0, 1) * Math.PI);
+      const beachH = WORLD.WATER_Y + 0.55 + (rLake - 0.96) * 20.0;
+      h = lerp(h, beachH, shoreBand * 0.72);
+    }
+    // Keep outer rim strictly above lake level so no stray puddles/lagoons form behind the track or corners
+    if (rLake > 1.04) {
+      const rimMask = smoothstep(1.04, 1.18, rLake);
+      const minRim = WORLD.WATER_Y + 3.0;
+      h = Math.max(h, lerp(h, minRim, rimMask));
+    }
+    // Gentle shoreline fade south-side so Shot 5/6 overlooking lake stays clear
+    if (z > -160 && z < -40 && x > 140 && x < 260) {
+      const vistaCalm = (1.0 - smoothstep(140, 210, x) * 0.1) * (1.0 - smoothstep(0.95, 1.24, rLake));
+      h = Math.min(h, lerp(h, WORLD.WATER_Y + 3.2, vistaCalm * 0.45));
+    }
+  }
+  // Keep far northwest lake corner bank gently raised so reflector edge is always hidden
+  if (x < 95 && z < -30 && rLake >= 1.02) {
+    h = Math.max(h, WORLD.WATER_Y + 5.5);
+  }
+
+  // 4b. Zone 5 Alpenhof Village meadow terrace & waterfall plunge pool
+  const dSt = Math.hypot(x - STATION_POS.x, z - STATION_POS.z);
+  if (dSt < 74.0) {
+    const stBlend = 1.0 - smoothstep(38.0, 74.0, dSt);
+    const meadowH = WORLD.TRACK_Y - 0.72 + fbm2(x * 0.025, z * 0.025, 2) * 0.85;
+    h = lerp(h, meadowH, stBlend * 0.92);
+  }
+  const dWfPool = Math.hypot(x - (WATERFALL_POS.x + 10.0), z - (WATERFALL_POS.z - 30.0));
+  if (dWfPool < 24.0) {
+    const wfBlend = 1.0 - smoothstep(10.0, 24.0, dWfPool);
+    h = lerp(h, WORLD.TRACK_Y - 2.6, wfBlend * 0.85);
+  }
+
+  // 5. Highest priority: track bed flattening (excluding bridge & tunnel)
+  const { dist: dTrack } = getDistToTrack(x, z, true);
+  if (dTrack < 22.0) {
+    // Also exclude right inside the canyon gap or mountain body
+    const inBridgeGap = (x > WORLD.BRIDGE_X_START + 1.5 && x < WORLD.BRIDGE_X_END - 1.5 && Math.abs(z) < 22.0);
+    const inTunnelBody = (x > WORLD.TUNNEL_X_START - 0.2 && x < WORLD.TUNNEL_X_END + 0.2 && Math.abs(z) < 26.0);
+    if (!inBridgeGap && !inTunnelBody) {
+      const flatH = WORLD.TRACK_Y - 0.85; // 23.15m (below ballast top 23.70m)
+      if (dTrack < 4.8) {
+        h = flatH;
+      } else {
+        const blend = smoothstep(4.8, 22.0, dTrack);
+        h = lerp(flatH, h, blend);
+      }
+    }
+  }
+
+  return h;
+}
+
+// Shot 1 camera ray for sightline clearance
+const _s1CamPos = getTrackFrame(166.0, { pos: new THREE.Vector3(), T: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() });
+const S1_AX = _s1CamPos.pos.x + _s1CamPos.R.x * 4.4;
+const S1_AZ = _s1CamPos.pos.z + _s1CamPos.R.z * 4.4;
+const S1_BX = -355.0;
+const S1_BZ = 82.0;
+
+function distPointToSegment2D(px, pz, ax, az, bx, bz) {
+  const abx = bx - ax, abz = bz - az;
+  const lenSq = abx * abx + abz * abz;
+  const t = lenSq > 1e-6 ? clamp(((px - ax) * abx + (pz - az) * abz) / lenSq, 0, 1) : 0;
+  const cx = ax + abx * t, cz = az + abz * t;
+  return Math.hypot(px - cx, pz - cz);
+}
+
+// Unified prop placement & sightline clearance gate
+function isPropBlocked(x, z, clearanceRadius = 1.0, propHeight = 18.0) {
+  // 1. Track corridor
+  const { dist: dTrack, s: trackS } = getDistToTrack(x, z, false);
+  if (dTrack < DIM.TRACK_CORRIDOR_HALF_W + clearanceRadius) return true;
+
+  // 2. Lake & river water exclusion
+  const rLake = getLakeRNorm(x, z);
+  if (rLake < 1.04) return true;
+  if (Math.abs(x - getRiverCenterX(z)) < 16.0 && z > -225 && z < 225) return true;
+
+  const h = sampleTerrainHeight(x, z);
+  if (h < WORLD.WATER_Y + 0.6 && x > -25 && z < -25) return true;
+  if (h < WORLD.RIVER_Y + 1.8 && Math.abs(x - WORLD.CANYON_CENTER_X) < 35) return true;
+
+  // 3. Bridge & tunnel portal clearance
+  if (x >= -138 && x <= 42 && Math.abs(z) < 16) return true;
+  if (x >= 208 && x <= 250 && Math.abs(z) < 18) return true;
+
+  // 4. Tunnel portal vertical top-cap clearance
+  if ((x >= 28 && x <= 36 || x >= 216 && x <= 224) && Math.abs(z) < 10) return true;
+
+  // 5. Key camera sightline cylinders
+  // Shot 1 corridor
+  if (distPointToSegment2D(x, z, S1_AX, S1_AZ, S1_BX, S1_BZ) < 5.5) return true;
+  // Shot 1 camera immediate pocket
+  if (Math.hypot(x - S1_AX, z - S1_AZ) < 6.5) return true;
+  // Shot 2 aerial chase camera trackside south corridor (keep clear of tall trunks blocking camera)
+  if (trackS >= 145 && trackS <= 385 && propHeight > 8.0) {
+    getTrackFrame(trackS, _frCam);
+    const dx = x - _frCam.pos.x, dz = z - _frCam.pos.z;
+    const rightDist = dx * _frCam.R.x + dz * _frCam.R.z;
+    if (rightDist > 0.0 && rightDist < 32.0) return true;
+  }
+  // Shot 3 canyon vista fan toward the full viaduct
+  if (propHeight > 14.0 && z > 10 && z < 162 && x > -135 && x < 42) {
+    const t = clamp(z / 145.0, 0, 1);
+    const minX = lerp(-128, -58, t);
+    const maxX = lerp(30, -24, t);
+    if (x >= minX && x <= maxX) return true;
+  }
+  // Shot 3 flank glide camera pocket (-168, 52) -> (-108, 74)
+  if (distPointToSegment2D(x, z, -168, 52, -108, 74) < 16.0) return true;
+  if (distPointToSegment2D(x, z, -138, 63, -125, 0) < 12.0) return true;
+  // Shot 5/6 south shore & east portal diagonal vista (synced to SHOT5A_CAM / SHOT5A_LOOK)
+  if (z >= -165 && z <= -45 && x >= 150 && x <= 258) return true;
+  if (distPointToSegment2D(x, z, SHOT5A_CAM[0], SHOT5A_CAM[2], SHOT5A_LOOK[0], SHOT5A_LOOK[2]) < 13.0) return true;
+  // Zone 5 Alpenhof Timber Village Station clearing (keep buildings & Shot 13/14 camera clear)
+  if (Math.hypot(x - STATION_POS.x, z - STATION_POS.z) < 52.0) return true;
+  // Zone 5 Waterfall cliff & plunge pool clearing (keep Shot 12 wide view crisp)
+  if (Math.hypot(x - (WATERFALL_POS.x + 12.0), z - (WATERFALL_POS.z - 22.0)) < 32.0) return true;
+  if (distPointToSegment2D(x, z, WATERFALL_POS.x + 30.0, WATERFALL_POS.z + 52.0, WATERFALL_POS.x + 8.0, WATERFALL_POS.z - 20.0) < 16.0) return true;
+  // Zone 6 Twilight valley camera sightline clearing
+  if (distPointToSegment2D(x, z, -365.0, -255.0, -455.0, -205.0) < 14.0) return true;
+
+  return false;
+}
+
+// ============================================================================
+// 4. PROCEDURAL CanvasTexture GENERATORS (ZERO EXTERNAL ASSETS)
+// ============================================================================
+
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+function makeTexture(canvas, repeatX = 1, repeatY = 1, isSRGB = true) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  return tex;
+}
+
+function createBallastTextures() {
+  const size = 256;
+  const colC = makeCanvas(size, size), ctx = colC.getContext('2d');
+  const bmpC = makeCanvas(size, size), bctx = bmpC.getContext('2d');
+  ctx.fillStyle = '#47433d';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#505050';
+  bctx.fillRect(0, 0, size, size);
+  const rng = mulberry32(101);
+  for (let i = 0; i < 4200; i++) {
+    const x = rng() * size, y = rng() * size;
+    const r = 1.1 + rng() * 3.1;
+    const v = 64 + Math.floor(rng() * 54);
+    const warm = Math.floor((rng() - 0.5) * 14);
+    ctx.fillStyle = `rgb(${v + warm}, ${v + warm * 0.6 | 0}, ${v - warm * 0.4 | 0})`;
+    const bv = 90 + Math.floor(rng() * 155);
+    bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    const drawPoly = (c) => {
+      c.beginPath();
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + rng() * 0.6;
+        const rr = r * (0.7 + rng() * 0.45);
+        if (k === 0) c.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+        else c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+      }
+      c.closePath(); c.fill();
+    };
+    drawPoly(ctx);
+    drawPoly(bctx);
+  }
+  return {
+    map: makeTexture(colC, 1, 1, true),
+    bumpMap: makeTexture(bmpC, 1, 1, false),
+  };
+}
+
+function createMasonryTextures() {
+  const size = 512;
+  const colC = makeCanvas(size, size), ctx = colC.getContext('2d');
+  const bmpC = makeCanvas(size, size), bctx = bmpC.getContext('2d');
+  // Mortar base
+  ctx.fillStyle = '#242728';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#202020';
+  bctx.fillRect(0, 0, size, size);
+
+  const rng = mulberry32(202);
+  const rows = 12;
+  const rowH = size / rows;
+  for (let r = 0; r < rows; r++) {
+    const y = r * rowH;
+    const cols = 4 + (r % 2);
+    const offset = (r % 2) * (size / cols) * 0.5;
+    let x = -offset;
+    while (x < size) {
+      const w = (size / cols) * (0.82 + rng() * 0.36);
+      const pad = 4;
+      const base = 78 + Math.floor(rng() * 34);
+      const cool = Math.floor(rng() * 8);
+      // Moss tint increases toward bottom rows
+      const moss = Math.max(0, (r / rows - 0.55) * 2.2) * rng();
+      const cr = Math.floor(base - moss * 14);
+      const cg = Math.floor(base + 3 + moss * 10);
+      const cb = Math.floor(base + cool - moss * 12);
+      ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+      ctx.fillRect(x + pad, y + pad, w - pad * 2, rowH - pad * 2);
+
+      // Highlight top chisel edge
+      ctx.fillStyle = `rgba(215,222,226,${0.08 + rng() * 0.08})`;
+      ctx.fillRect(x + pad, y + pad, w - pad * 2, 4);
+      // Subtle speckle
+      for (let s = 0; s < 28; s++) {
+        const sx = x + pad + rng() * Math.max(1, w - pad * 2);
+        const sy = y + pad + rng() * (rowH - pad * 2);
+        const sv = rng() > 0.5 ? 22 : 165;
+        ctx.fillStyle = `rgba(${sv},${sv},${sv},0.12)`;
+        ctx.fillRect(sx, sy, 2 + rng() * 3, 2 + rng() * 2);
+      }
+
+      const bv = 165 + Math.floor(rng() * 70);
+      bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bctx.fillRect(x + pad, y + pad, w - pad * 2, rowH - pad * 2);
+      x += w;
+    }
+  }
+  return {
+    map: makeTexture(colC, 1, 1, true),
+    bumpMap: makeTexture(bmpC, 1, 1, false),
+  };
+}
+
+function createTunnelRockTextures() {
+  const size = 512;
+  const colC = makeCanvas(size, size), ctx = colC.getContext('2d');
+  const bmpC = makeCanvas(size, size), bctx = bmpC.getContext('2d');
+  ctx.fillStyle = '#262b2f';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#606060';
+  bctx.fillRect(0, 0, size, size);
+  const rng = mulberry32(303);
+  for (let i = 0; i < 650; i++) {
+    const x = rng() * size, y = rng() * size;
+    const w = 18 + rng() * 58, h = 8 + rng() * 24;
+    const v = 28 + Math.floor(rng() * 34);
+    ctx.fillStyle = `rgba(${v},${v + 3},${v + 6},0.48)`;
+    ctx.fillRect(x, y, w, h);
+    const bv = 40 + Math.floor(rng() * 175);
+    bctx.fillStyle = `rgba(${bv},${bv},${bv},0.45)`;
+    bctx.fillRect(x, y, w, h);
+  }
+  // Damp vertical seepage streaks catching headlight sheen
+  for (let i = 0; i < 90; i++) {
+    const x = rng() * size;
+    const w = 3 + rng() * 11;
+    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    grad.addColorStop(0, 'rgba(18,22,26,0.38)');
+    grad.addColorStop(0.5, 'rgba(65,78,84,0.16)');
+    grad.addColorStop(1, 'rgba(12,15,18,0.42)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, w, size);
+  }
+  return {
+    map: makeTexture(colC, 22, 3, true),
+    bumpMap: makeTexture(bmpC, 22, 3, false),
+  };
+}
+
+function createWoodTexture() {
+  const c = makeCanvas(256, 64), ctx = c.getContext('2d');
+  ctx.fillStyle = '#3a2d23';
+  ctx.fillRect(0, 0, 256, 64);
+  const rng = mulberry32(404);
+  for (let i = 0; i < 180; i++) {
+    const y = rng() * 64;
+    const h = 1 + rng() * 2.5;
+    const v = 35 + Math.floor(rng() * 35);
+    ctx.fillStyle = `rgba(${v + 12},${v + 4},${v - 4},0.35)`;
+    ctx.fillRect(0, y, 256, h);
+  }
+  return makeTexture(c, 1, 1, true);
+}
+
+function createMistTexture() {
+  const size = 256;
+  const c = makeCanvas(size, size), ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+  const rng = mulberry32(505);
+  // Multi-lobe soft feathered cloud strictly zero at canvas borders
+  for (let i = 0; i < 24; i++) {
+    const ang = rng() * Math.PI * 2;
+    const rad = rng() * 44;
+    const cx = size * 0.5 + Math.cos(ang) * rad;
+    const cy = size * 0.5 + Math.sin(ang) * rad * 0.65;
+    const r = 42 + rng() * 52;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, 'rgba(225,235,240,0.22)');
+    g.addColorStop(0.45, 'rgba(205,220,228,0.11)');
+    g.addColorStop(1, 'rgba(195,212,222,0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createRiverFoamTexture() {
+  const size = 256;
+  const c = makeCanvas(size, size), ctx = c.getContext('2d');
+  ctx.fillStyle = '#3e6d74';
+  ctx.fillRect(0, 0, size, size);
+  const rng = mulberry32(606);
+  for (let i = 0; i < 220; i++) {
+    const x = rng() * size, y = rng() * size;
+    const len = 18 + rng() * 48;
+    const w = 1.5 + rng() * 3.5;
+    const alpha = 0.08 + rng() * 0.24;
+    ctx.fillStyle = rng() > 0.35 ? `rgba(210,235,238,${alpha})` : `rgba(38,76,82,${alpha * 1.4})`;
+    ctx.fillRect(x, y, w, len);
+  }
+  return makeTexture(c, 1, 14, true);
+}
+
+function createTrainWindowTexture() {
+  const c = makeCanvas(128, 128), ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0.0, '#1f2b33');
+  g.addColorStop(0.28, '#283640');
+  g.addColorStop(0.55, '#685538');
+  g.addColorStop(0.85, '#9d7d47');
+  g.addColorStop(1.0, '#4a3d27');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  // Subtle curtain/blind & vertical mullion reflection
+  ctx.fillStyle = 'rgba(20,28,34,0.35)';
+  ctx.fillRect(0, 0, 128, 22);
+  ctx.fillStyle = 'rgba(255,235,190,0.14)';
+  ctx.fillRect(24, 52, 80, 56);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const TEX = {
+  ballast: createBallastTextures(),
+  masonry: createMasonryTextures(),
+  tunnelRock: createTunnelRockTextures(),
+  wood: createWoodTexture(),
+  mist: createMistTexture(),
+  river: createRiverFoamTexture(),
+  windowGlow: createTrainWindowTexture(),
+};
+
+// ============================================================================
+// 5. RENDERER, SCENE, POST-PROCESSING & WORLD GEOMETRY BUILD
+// ============================================================================
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#6a828b');
+scene.fog = new THREE.FogExp2('#6a828b', 0.0085);
+
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.25, 2600);
+
+// Post-processing with safe fallback
+let composer = null;
+let bloomPass = null;
+try {
+  composer = new EffectComposer(renderer);
+  composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  composer.setSize(window.innerWidth, window.innerHeight);
+  const renderPass = new RenderPass(scene, camera);
+  composer.addPass(renderPass);
+  bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.24, // strength
+    0.42, // radius
+    0.90  // threshold
+  );
+  composer.addPass(bloomPass);
+  const outputPass = new OutputPass();
+  composer.addPass(outputPass);
+} catch (err) {
+  console.warn('[AlpineTrain] Post-processing fallback to direct renderer:', err);
+  composer = null;
+}
+
+// ----------------------------------------------------------------------------
+// 5.1 Non-Uniform High-Detail Terrain Mesh with Exact Tunnel Portal Cutout
+// ----------------------------------------------------------------------------
+function buildTerrain() {
+  // Build sorted non-uniform coordinates concentrating precision along canyon, tunnel & track
+  const xs = [];
+  for (let x = -760; x <= -160; x += 15) xs.push(x);
+  for (let x = -152; x <= 26; x += 6) xs.push(x);
+  for (let x = 28; x <= 38; x += 2) xs.push(x);
+  for (let x = 42; x <= 210; x += 7) xs.push(x);
+  for (let x = 214; x <= 228; x += 2) xs.push(x);
+  for (let x = 234; x <= 420; x += 9) xs.push(x);
+  for (let x = 435; x <= 760; x += 20) xs.push(x);
+
+  const zs = [];
+  for (let z = -880; z <= -500; z += 22) zs.push(z);
+  for (let z = -488; z <= -100; z += 14) zs.push(z);
+  for (let z = -90; z <= -14; z += 6) zs.push(z);
+  for (let z = -10; z <= 10; z += 2) zs.push(z); // Exact vertex lines at ±4, ±2, 0
+  for (let z = 14; z <= 170; z += 7) zs.push(z);
+  for (let z = 185; z <= 400; z += 18) zs.push(z);
+
+  const nx = xs.length, nz = zs.length;
+  const positions = new Float32Array(nx * nz * 3);
+  const heights = new Float32Array(nx * nz);
+  const colors = new Float32Array(nx * nz * 3);
+
+  for (let iz = 0; iz < nz; iz++) {
+    const z = zs[iz];
+    for (let ix = 0; ix < nx; ix++) {
+      const x = xs[ix];
+      const idx = iz * nx + ix;
+      const y = sampleTerrainHeight(x, z);
+      heights[idx] = y;
+      positions[idx * 3] = x;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = z;
+    }
+  }
+
+  // Build indices while skipping ONLY tunnel portal face / bore triangles (preserve upper ridge!)
+  const indices = [];
+  let culledTunnelTris = 0;
+  let preservedPeakTris = 0;
+  for (let iz = 0; iz < nz - 1; iz++) {
+    for (let ix = 0; ix < nx - 1; ix++) {
+      const a = iz * nx + ix;
+      const b = a + 1;
+      const c = a + nx;
+      const d = c + 1;
+
+      const checkPush = (i0, i1, i2) => {
+        const cx = (positions[i0 * 3] + positions[i1 * 3] + positions[i2 * 3]) / 3;
+        const cy = (positions[i0 * 3 + 1] + positions[i1 * 3 + 1] + positions[i2 * 3 + 1]) / 3;
+        const cz = (positions[i0 * 3 + 2] + positions[i1 * 3 + 2] + positions[i2 * 3 + 2]) / 3;
+        if (cx >= 26.0 && cx <= 226.0 && Math.abs(cz) <= 4.35 && cy > WORLD.TRACK_Y - 2.0) {
+          const isPortalZone = (cx <= 38.0 || cx >= 214.0);
+          const maxCutY = isPortalZone
+            ? WORLD.TRACK_Y + 14.2
+            : WORLD.TRACK_Y + DIM.TUNNEL_WALL_H + DIM.TUNNEL_ARCH_R + 4.5;
+          if (cy < maxCutY) {
+            culledTunnelTris++;
+            return;
+          }
+          preservedPeakTris++;
+        }
+        indices.push(i0, i1, i2);
+      };
+
+      checkPush(a, c, b);
+      checkPush(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  // Procedural biome vertex colors driven by height, slope, lake & canyon mask
+  const normals = geo.attributes.normal.array;
+  const colForest = new THREE.Color('#273b2f');
+  const colMeadow = new THREE.Color('#42593e');
+  const colRock   = new THREE.Color('#575f66');
+  const colCliff  = new THREE.Color('#485057');
+  const colShore  = new THREE.Color('#8a867b');
+  const colBed    = new THREE.Color('#293c44');
+  const colSnow   = new THREE.Color('#dce6ee');
+  const colOut    = new THREE.Color();
+
+  for (let iz = 0; iz < nz; iz++) {
+    const z = zs[iz];
+    for (let ix = 0; ix < nx; ix++) {
+      const x = xs[ix];
+      const idx = iz * nx + ix;
+      const y = heights[idx];
+      const ny = Math.abs(normals[idx * 3 + 1]);
+      const n = fbm2(x * 0.035, z * 0.035, 3) * 0.5 + 0.5;
+      const rLake = getLakeRNorm(x, z);
+
+      // Start with forest moss vs meadow blend
+      colOut.copy(colForest).lerp(colMeadow, smoothstep(0.32, 0.78, n));
+
+      // Wildflower meadow brightening in Zone 1 exit slope
+      if (x > -250 && x < -130 && Math.abs(z - 12) < 42) {
+        const mBlend = smoothstep(42, 10, Math.abs(z - 12)) * smoothstep(-250, -200, x) * smoothstep(-130, -160, x);
+        colOut.lerp(colMeadow, mBlend * 0.7);
+      }
+
+      // Steep granite cliff coloring
+      const rockSlope = 1.0 - smoothstep(0.62, 0.88, ny);
+      colOut.lerp(y > WORLD.TRACK_Y + 12 ? colCliff : colRock, rockSlope);
+
+      // Canyon floor rocky scree
+      if (y < 4.0 && Math.abs(x - WORLD.CANYON_CENTER_X) < 85) {
+        colOut.lerp(colRock, smoothstep(4.0, -16.0, y) * 0.75);
+      }
+
+      // Lake gravel shore & submerged bed
+      if (rLake < 1.08) {
+        const shoreMask = smoothstep(1.07, 0.99, rLake) * smoothstep(WORLD.WATER_Y - 1.5, WORLD.WATER_Y + 0.6, y);
+        colOut.lerp(colShore, shoreMask * 0.82);
+        if (y < WORLD.WATER_Y + 0.1) {
+          colOut.lerp(colBed, smoothstep(WORLD.WATER_Y + 0.1, WORLD.WATER_Y - 4.0, y) * 0.88);
+        }
+      }
+
+      // Subtle high ridge granite + frost dusting on tall tunnel peak
+      if (y > 68.0) {
+        colOut.lerp(colRock, smoothstep(68.0, 82.0, y) * 0.7);
+      }
+      if (y > 88.0 && ny > 0.65) {
+        colOut.lerp(colSnow, smoothstep(88.0, 106.0, y) * smoothstep(0.65, 0.82, ny) * 0.75);
+      }
+
+      colors[idx * 3] = colOut.r;
+      colors[idx * 3 + 1] = colOut.g;
+      colors[idx * 3 + 2] = colOut.b;
+    }
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.02,
+    flatShading: false,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  mesh.castShadow = true;
+  scene.add(mesh);
+  return { mesh, culledTunnelTris, preservedPeakTris };
+}
+const terrainInfo = buildTerrain();
+
+// ----------------------------------------------------------------------------
+// 5.2 Track: Ballast Embankment, Instanced Sleepers & Continuous Twin Rails
+// ----------------------------------------------------------------------------
+function buildRibbonGeometry(sStart, sEnd, stepM, profilePts, uScale = 1, vScale = 0.25) {
+  // profilePts: array of [rightOffset, localYOffset] in CCW order looking along +T
+  const segCount = Math.max(2, Math.ceil((sEnd - sStart) / stepM));
+  const pLen = profilePts.length;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let i = 0; i <= segCount; i++) {
+    const s = lerp(sStart, sEnd, i / segCount);
+    getTrackFrame(s, _frCam);
+    for (let j = 0; j < pLen; j++) {
+      const [rx, ly] = profilePts[j];
+      const wx = _frCam.pos.x + _frCam.R.x * rx;
+      const wy = WORLD.TRACK_Y + ly;
+      const wz = _frCam.pos.z + _frCam.R.z * rx;
+      positions.push(wx, wy, wz);
+      uvs.push((j / (pLen - 1)) * uScale, s * vScale);
+    }
+  }
+  for (let i = 0; i < segCount; i++) {
+    const rowA = i * pLen;
+    const rowB = (i + 1) * pLen;
+    for (let j = 0; j < pLen - 1; j++) {
+      const a = rowA + j, b = rowA + j + 1;
+      const c = rowB + j, d = rowB + j + 1;
+      indices.push(a, b, c);
+      indices.push(b, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildTrack() {
+  const group = new THREE.Group();
+
+  // Ballast embankment (trapezoid profile, omitted on bridge & inside tunnel)
+  const ballastMat = new THREE.MeshStandardMaterial({
+    map: TEX.ballast.map,
+    bumpMap: TEX.ballast.bumpMap,
+    bumpScale: 0.14,
+    roughness: 0.96,
+    metalness: 0.04,
+    color: '#6b655c',
+  });
+  const topH = DIM.BALLAST_TOP_W * 0.5;
+  const botH = DIM.BALLAST_BOT_W * 0.5;
+  const ballastProfile = [
+    [-botH, -0.95],
+    [-topH, -0.30],
+    [ topH, -0.30],
+    [ botH, -0.95],
+  ];
+  const ballastSegments = [
+    [0, D_BRIDGE_START + 0.4],
+    [D_BRIDGE_END - 0.4, D_TUNNEL_START + 0.5],
+    [D_TUNNEL_END - 0.5, D_TRACK_TOTAL],
+  ];
+  for (const [sa, sb] of ballastSegments) {
+    const g = buildRibbonGeometry(sa, sb, 2.5, ballastProfile, 2.5, 0.28);
+    const m = new THREE.Mesh(g, ballastMat);
+    m.receiveShadow = true;
+    group.add(m);
+  }
+
+  // Instanced sleepers along full track (every 0.75m, local y center = -0.23 => [-0.30, -0.16])
+  const sleeperCount = Math.floor(D_TRACK_TOTAL / DIM.SLEEPER_STEP);
+  const sleeperGeo = new THREE.BoxGeometry(DIM.SLEEPER_W, DIM.SLEEPER_H, DIM.SLEEPER_D);
+  const sleeperMat = new THREE.MeshStandardMaterial({
+    map: TEX.wood,
+    roughness: 0.88,
+    metalness: 0.05,
+    color: '#5c4738',
+  });
+  const sleepers = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperCount);
+  sleepers.receiveShadow = true;
+  sleepers.castShadow = false;
+  const rng = mulberry32(707);
+  for (let i = 0; i < sleeperCount; i++) {
+    const s = i * DIM.SLEEPER_STEP;
+    getTrackFrame(s, _frCam);
+    _v1.set(_frCam.pos.x, WORLD.TRACK_Y - DIM.RAIL_H - DIM.SLEEPER_H * 0.5, _frCam.pos.z);
+    // Right-handed basis: (-R x U) . T = +1 (prevents negative-determinant mirrored geometry!)
+    _vLeft.copy(_frCam.R).negate();
+    _mat4.makeBasis(_vLeft, _frCam.U, _frCam.T);
+    if (i === 0) window.__sleeperBasisDetCheck = _mat4.determinant();
+    _mat4.setPosition(_v1);
+    sleepers.setMatrixAt(i, _mat4);
+    const tone = 0.78 + rng() * 0.36;
+    _color.setRGB(tone * 0.96, tone * 0.92, tone * 0.88);
+    sleepers.setColorAt(i, _color);
+  }
+  sleepers.instanceMatrix.needsUpdate = true;
+  if (sleepers.instanceColor) sleepers.instanceColor.needsUpdate = true;
+  group.add(sleepers);
+
+  // Twin continuous steel rails (top face EXACTLY at local y = 0.00, [-0.16, 0.00])
+  const railMat = new THREE.MeshStandardMaterial({
+    color: '#a2abb2',
+    metalness: 0.88,
+    roughness: 0.25,
+  });
+  const hw = DIM.RAIL_W * 0.5;
+  const railProfileFor = (offset) => [
+    [offset - hw * 1.35, -DIM.RAIL_H],
+    [offset - hw, -DIM.RAIL_H * 0.75],
+    [offset - hw * 0.65, -DIM.RAIL_H * 0.3],
+    [offset - hw, 0.00],
+    [offset + hw, 0.00],
+    [offset + hw * 0.65, -DIM.RAIL_H * 0.3],
+    [offset + hw, -DIM.RAIL_H * 0.75],
+    [offset + hw * 1.35, -DIM.RAIL_H],
+  ];
+  const leftRailGeo = buildRibbonGeometry(0, D_TRACK_TOTAL, 2.0, railProfileFor(-DIM.HALF_GAUGE), 1, 0.5);
+  const rightRailGeo = buildRibbonGeometry(0, D_TRACK_TOTAL, 2.0, railProfileFor(DIM.HALF_GAUGE), 1, 0.5);
+  const leftRail = new THREE.Mesh(leftRailGeo, railMat);
+  const rightRail = new THREE.Mesh(rightRailGeo, railMat);
+  leftRail.receiveShadow = true;
+  rightRail.receiveShadow = true;
+  leftRail.castShadow = true;
+  rightRail.castShadow = true;
+  group.add(leftRail, rightRail);
+
+  scene.add(group);
+}
+buildTrack();
+
+// ----------------------------------------------------------------------------
+// 5.3 Steel Truss Viaduct (x = -125 to +25, strictly grounded piers)
+// ----------------------------------------------------------------------------
+const viaductFootings = []; // recorded for validateWorld()
+
+function applyBoxMasonryUVs(geo, widthM, heightM, depthM, tileM = 6.0) {
+  const uv = geo.attributes.uv;
+  const nrm = geo.attributes.normal;
+  for (let i = 0; i < uv.count; i++) {
+    const nx = Math.abs(nrm.getX(i));
+    const ny = Math.abs(nrm.getY(i));
+    const u = uv.getX(i), v = uv.getY(i);
+    if (ny > 0.5) uv.setXY(i, u * (widthM / tileM), v * (depthM / tileM));
+    else if (nx > 0.5) uv.setXY(i, u * (depthM / tileM), v * (heightM / tileM));
+    else uv.setXY(i, u * (widthM / tileM), v * (heightM / tileM));
+  }
+  uv.needsUpdate = true;
+}
+
+function recordStrut(list, p1, p2, thickness) {
+  _v1.subVectors(p2, p1);
+  const len = _v1.length();
+  if (len < 0.05) return;
+  const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+  const quat = new THREE.Quaternion().setFromUnitVectors(UP_VEC, _v1.normalize());
+  const scl = new THREE.Vector3(thickness, len, thickness);
+  list.push(new THREE.Matrix4().compose(mid, quat, scl));
+}
+
+function buildViaduct() {
+  const group = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#29323a',
+    metalness: 0.58,
+    roughness: 0.62,
+  });
+  const deckMat = new THREE.MeshStandardMaterial({
+    color: '#313a42',
+    metalness: 0.45,
+    roughness: 0.72,
+  });
+  const concreteMat = new THREE.MeshStandardMaterial({
+    map: TEX.masonry.map,
+    bumpMap: TEX.masonry.bumpMap,
+    bumpScale: 0.08,
+    color: '#737675',
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+
+  const bridgeLen = WORLD.BRIDGE_X_END - WORLD.BRIDGE_X_START; // 150.0m
+  const bridgeMidX = (WORLD.BRIDGE_X_START + WORLD.BRIDGE_X_END) * 0.5;
+  const deckTopY = WORLD.TRACK_Y + DIM.BRIDGE_DECK_TOP_Y; // 23.70m
+  const girderBotY = deckTopY - DIM.GIRDER_H; // 21.80m
+
+  // Twin continuous box plate girders
+  const girderGeo = new THREE.BoxGeometry(bridgeLen + 2.0, DIM.GIRDER_H, 0.72);
+  for (const zSign of [-1, 1]) {
+    const g = new THREE.Mesh(girderGeo, steelMat);
+    g.position.set(bridgeMidX, deckTopY - DIM.GIRDER_H * 0.5, zSign * 1.95);
+    g.castShadow = true;
+    g.receiveShadow = true;
+    group.add(g);
+
+    // Top/bottom flange plates for crisp backlit silhouette
+    const flangeGeo = new THREE.BoxGeometry(bridgeLen + 2.0, 0.16, 1.05);
+    const fTop = new THREE.Mesh(flangeGeo, steelMat);
+    fTop.position.set(bridgeMidX, deckTopY - 0.08, zSign * 1.95);
+    const fBot = new THREE.Mesh(flangeGeo, steelMat);
+    fBot.position.set(bridgeMidX, girderBotY + 0.08, zSign * 1.95);
+    fTop.castShadow = true; fBot.castShadow = true;
+    group.add(fTop, fBot);
+
+    // Collect vertical web stiffeners for InstancedMesh batching
+    for (let sx = WORLD.BRIDGE_X_START + 2.5; sx < WORLD.BRIDGE_X_END; sx += 5.0) {
+      if (!group.userData.stiffMats) group.userData.stiffMats = [];
+      group.userData.stiffMats.push(new THREE.Matrix4().makeTranslation(sx, deckTopY - DIM.GIRDER_H * 0.5, zSign * 1.95));
+    }
+
+    // Grating inspection walkway + safety handrail
+    const walkGeo = new THREE.BoxGeometry(bridgeLen, 0.12, 0.95);
+    const walk = new THREE.Mesh(walkGeo, deckMat);
+    walk.position.set(bridgeMidX, deckTopY - 0.06, zSign * 2.75);
+    walk.receiveShadow = true;
+    group.add(walk);
+
+    const topBarGeo = new THREE.BoxGeometry(bridgeLen, 0.14, 0.14);
+    const bar1 = new THREE.Mesh(topBarGeo, steelMat);
+    bar1.position.set(bridgeMidX, deckTopY + 1.08, zSign * 3.18);
+    const bar2 = new THREE.Mesh(topBarGeo, steelMat);
+    bar2.position.set(bridgeMidX, deckTopY + 0.58, zSign * 3.18);
+    group.add(bar1, bar2);
+    for (let px = WORLD.BRIDGE_X_START; px <= WORLD.BRIDGE_X_END; px += 3.75) {
+      if (!group.userData.postMats) group.userData.postMats = [];
+      group.userData.postMats.push(new THREE.Matrix4().makeTranslation(px, deckTopY + 0.55, zSign * 3.18));
+    }
+  }
+
+  // Batched vertical web stiffeners (1 draw call)
+  if (group.userData.stiffMats) {
+    const stiffGeo = new THREE.BoxGeometry(0.18, DIM.GIRDER_H - 0.1, 0.96);
+    const stiffInst = new THREE.InstancedMesh(stiffGeo, steelMat, group.userData.stiffMats.length);
+    group.userData.stiffMats.forEach((m, i) => stiffInst.setMatrixAt(i, m));
+    stiffInst.instanceMatrix.needsUpdate = true;
+    group.add(stiffInst);
+  }
+  // Batched handrail posts (1 draw call)
+  if (group.userData.postMats) {
+    const railPostGeo = new THREE.BoxGeometry(0.14, 1.15, 0.14);
+    const postInst = new THREE.InstancedMesh(railPostGeo, steelMat, group.userData.postMats.length);
+    group.userData.postMats.forEach((m, i) => postInst.setMatrixAt(i, m));
+    postInst.instanceMatrix.needsUpdate = true;
+    group.add(postInst);
+  }
+
+  // Deck cross-ties between girders (keeping clear under sleepers)
+  const deckSlabGeo = new THREE.BoxGeometry(bridgeLen + 2.0, 0.28, 3.3);
+  const deckSlab = new THREE.Mesh(deckSlabGeo, steelMat);
+  deckSlab.position.set(bridgeMidX, deckTopY - 0.16, 0);
+  deckSlab.receiveShadow = true;
+  group.add(deckSlab);
+
+  // Batched under-deck cross beams (1 draw call)
+  const beamMats = [];
+  for (let bx = WORLD.BRIDGE_X_START + 2.5; bx < WORLD.BRIDGE_X_END - 2.5; bx += 7.5) {
+    beamMats.push(new THREE.Matrix4().makeTranslation(bx, girderBotY + 0.25, 0));
+  }
+  const beamInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.35, 0.45, 3.9), steelMat, beamMats.length);
+  beamMats.forEach((m, i) => beamInst.setMatrixAt(i, m));
+  beamInst.instanceMatrix.needsUpdate = true;
+  group.add(beamInst);
+
+  // West & East masonry abutments embedded deep into canyon shoulders (world-scaled brick UVs)
+  for (const ax of [WORLD.BRIDGE_X_START - 2.2, WORLD.BRIDGE_X_END + 2.2]) {
+    const ag = sampleTerrainHeight(ax, 0);
+    const abTop = deckTopY;
+    const abBot = Math.min(ag - 8.0, 8.0);
+    const abH = abTop - abBot;
+    const abGeo = new THREE.BoxGeometry(6.8, abH, 9.6);
+    applyBoxMasonryUVs(abGeo, 6.8, abH, 9.6, 6.0);
+    const abMesh = new THREE.Mesh(abGeo, concreteMat);
+    abMesh.position.set(ax, abBot + abH * 0.5, 0);
+    abMesh.castShadow = true;
+    abMesh.receiveShadow = true;
+    group.add(abMesh);
+  }
+
+  // 6 tapered A-frame steel towers grounded with concrete piers at least 6.0m below terrain
+  const strutMatrices = [];
+  const legTopXHalf = 2.6;
+  const legBatterX = 0.045;
+  for (let ti = 0; ti < TOWER_XS.length; ti++) {
+    const tx = TOWER_XS[ti];
+    const corners = [
+      { sx: -1, sz: -1 },
+      { sx: +1, sz: -1 },
+      { sx: -1, sz: +1 },
+      { sx: +1, sz: +1 },
+    ];
+    const cornerData = corners.map(({ sx, sz }) => {
+      let depth = 30.0;
+      let fx = tx, fz = 0, gy = 0;
+      for (let it = 0; it < 5; it++) {
+        fx = tx + sx * (legTopXHalf + depth * legBatterX);
+        fz = sz * (DIM.TOWER_TOP_HALF_W + depth * DIM.TOWER_BATTER);
+        gy = sampleTerrainHeight(fx, fz);
+        depth = Math.max(4.0, girderBotY - gy);
+      }
+      const pierBotY = gy - DIM.FOOTING_EMBED - 0.8; // Strictly below groundY - 6.0m
+      const pierTopY = gy + 1.4;
+      const topPt = new THREE.Vector3(tx + sx * legTopXHalf, girderBotY, sz * DIM.TOWER_TOP_HALF_W);
+      const footPt = new THREE.Vector3(
+        tx + sx * (legTopXHalf + (girderBotY - (gy - 0.6)) * legBatterX),
+        gy - 0.6,
+        sz * (DIM.TOWER_TOP_HALF_W + (girderBotY - (gy - 0.6)) * DIM.TOWER_BATTER)
+      );
+      return { sx, sz, fx, fz, gy, pierBotY, pierTopY, topPt, footPt };
+    });
+
+    let maxTowerDepth = 0;
+    for (const c of cornerData) {
+      recordStrut(strutMatrices, c.topPt, c.footPt, 0.56);
+      const pH = c.pierTopY - c.pierBotY;
+      const pGeo = new THREE.BoxGeometry(2.6, pH, 2.6);
+      applyBoxMasonryUVs(pGeo, 2.6, pH, 2.6, 5.5);
+      const pierMesh = new THREE.Mesh(pGeo, concreteMat);
+      pierMesh.position.set(c.footPt.x, c.pierBotY + pH * 0.5, c.footPt.z);
+      pierMesh.castShadow = true;
+      pierMesh.receiveShadow = true;
+      group.add(pierMesh);
+
+      viaductFootings.push({
+        towerIndex: ti,
+        tx,
+        fx: c.footPt.x,
+        fz: c.footPt.z,
+        pierBotY: c.pierBotY,
+        groundY: sampleTerrainHeight(c.footPt.x, c.footPt.z),
+      });
+      maxTowerDepth = Math.max(maxTowerDepth, girderBotY - c.gy);
+    }
+
+    const bays = clamp(Math.round(maxTowerDepth / 9.5), 3, 5);
+    const getPosAtT = (c, frac) => _v2.lerpVectors(c.topPt, c.footPt, frac).clone();
+    const rings = [];
+    for (let b = 0; b <= bays; b++) {
+      const f = b / bays;
+      rings.push([
+        getPosAtT(cornerData[0], f),
+        getPosAtT(cornerData[1], f),
+        getPosAtT(cornerData[2], f),
+        getPosAtT(cornerData[3], f),
+      ]);
+    }
+    const faceEdges = [[0, 1], [1, 3], [3, 2], [2, 0]];
+    for (let b = 0; b < bays; b++) {
+      const rA = rings[b], rB = rings[b + 1];
+      for (const [e0, e1] of faceEdges) {
+        recordStrut(strutMatrices, rB[e0], rB[e1], 0.34);
+        recordStrut(strutMatrices, rA[e0], rB[e1], 0.22);
+        recordStrut(strutMatrices, rA[e1], rB[e0], 0.22);
+      }
+    }
+  }
+
+  // All steel tower legs, girts & X-diagonals batched into ONE InstancedMesh (1 draw call!)
+  const strutInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), steelMat, strutMatrices.length);
+  strutInst.castShadow = true;
+  strutInst.receiveShadow = true;
+  strutMatrices.forEach((m, i) => strutInst.setMatrixAt(i, m));
+  strutInst.instanceMatrix.needsUpdate = true;
+  group.add(strutInst);
+
+  scene.add(group);
+}
+buildViaduct();
+
+// ----------------------------------------------------------------------------
+// 5.4 Stone Arch Tunnel & Portals (x = 32 to 220, zero seams / zero blockage)
+// ----------------------------------------------------------------------------
+function buildTunnel() {
+  const group = new THREE.Group();
+  const masonryMat = new THREE.MeshStandardMaterial({
+    map: TEX.masonry.map,
+    bumpMap: TEX.masonry.bumpMap,
+    bumpScale: 0.16,
+    color: '#888c8b',
+    roughness: 0.90,
+    metalness: 0.05,
+  });
+  const voussoirMat = new THREE.MeshStandardMaterial({
+    map: TEX.masonry.map,
+    bumpMap: TEX.masonry.bumpMap,
+    bumpScale: 0.12,
+    color: '#9c9e98',
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+  const innerRockMat = new THREE.MeshStandardMaterial({
+    map: TEX.tunnelRock.map,
+    bumpMap: TEX.tunnelRock.bumpMap,
+    bumpScale: 0.36,
+    color: '#7c868f',
+    roughness: 0.56,
+    metalness: 0.20,
+    side: THREE.BackSide,
+  });
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: '#343b42',
+    roughness: 0.68,
+    metalness: 0.26,
+  });
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: TEX.ballast.map,
+    color: '#343638',
+    roughness: 0.96,
+    metalness: 0.04,
+  });
+
+  const baseY = -0.30; // local y relative to TRACK_Y
+  const hw = DIM.TUNNEL_HALF_W; // 4.20
+  const wh = DIM.TUNNEL_WALL_H; // 3.20
+  const ar = DIM.TUNNEL_ARCH_R; // 4.20
+
+  // Helper: create stone portal wall with horseshoe bore hole, extruded into mountain
+  function createPortal(xPos, extrudeDirX) {
+    const pGroup = new THREE.Group();
+    const shape = new THREE.Shape();
+    // Trapezoidal 18m wide x 15m tall retaining wall (in Z-Y plane mapped via rotation)
+    shape.moveTo(-11.2, -1.8);
+    shape.lineTo( 11.2, -1.8);
+    shape.lineTo(  9.4, 14.5);
+    shape.lineTo( -9.4, 14.5);
+    shape.closePath();
+
+    // Standard horseshoe opening hole
+    const hole = new THREE.Path();
+    hole.moveTo(-hw, baseY);
+    hole.lineTo(-hw, wh);
+    hole.absarc(0, wh, ar, Math.PI, 0, true);
+    hole.lineTo(hw, baseY);
+    hole.closePath();
+    shape.holes.push(hole);
+
+    const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: DIM.TUNNEL_PORTAL_THICK,
+      bevelEnabled: true,
+      bevelThickness: 0.22,
+      bevelSize: 0.18,
+      bevelSegments: 2,
+      curveSegments: 28,
+    });
+    // Scale UVs for crisp stone masonry blocks
+    const uvs = extrudeGeo.attributes.uv;
+    for (let i = 0; i < uvs.count; i++) {
+      uvs.setXY(i, uvs.getX(i) * 0.12, uvs.getY(i) * 0.12);
+    }
+    // Rotate so extrusion axis runs along +X or -X
+    if (extrudeDirX > 0) {
+      extrudeGeo.rotateY(Math.PI * 0.5);
+    } else {
+      extrudeGeo.rotateY(-Math.PI * 0.5);
+    }
+    const wall = new THREE.Mesh(extrudeGeo, masonryMat);
+    wall.position.set(xPos, WORLD.TRACK_Y, 0);
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    pGroup.add(wall);
+
+    // Top cornice parapet cap
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 19.6), voussoirMat);
+    cap.position.set(xPos + extrudeDirX * 0.5, WORLD.TRACK_Y + 14.8, 0);
+    cap.castShadow = true;
+    pGroup.add(cap);
+
+    // 17 radial wedge-shaped voussoir stones framing the arch ring
+    const vCount = 17;
+    const faceX = xPos - extrudeDirX * 0.35;
+    for (let i = 0; i < vCount; i++) {
+      const a = Math.PI - ((i + 0.5) / vCount) * Math.PI;
+      const isKeystone = (i === Math.floor(vCount / 2));
+      const rMid = ar + (isKeystone ? 0.62 : 0.48);
+      const vy = WORLD.TRACK_Y + wh + Math.sin(a) * rMid;
+      const vz = Math.cos(a) * rMid;
+      const vGeo = new THREE.BoxGeometry(isKeystone ? 0.85 : 0.62, isKeystone ? 1.45 : 1.12, isKeystone ? 0.92 : 0.72);
+      const vMesh = new THREE.Mesh(vGeo, voussoirMat);
+      vMesh.position.set(faceX, vy, vz);
+      vMesh.rotation.x = -(a - Math.PI * 0.5);
+      vMesh.castShadow = true;
+      pGroup.add(vMesh);
+    }
+
+    // Flared flanking wing walls sealing mountainside joints
+    for (const s of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(5.5, 9.5, 2.2), masonryMat);
+      wing.position.set(xPos - extrudeDirX * 2.2, WORLD.TRACK_Y + 3.4, s * 10.6);
+      wing.rotation.y = s * extrudeDirX * 0.28;
+      wing.castShadow = true;
+      wing.receiveShadow = true;
+      pGroup.add(wing);
+    }
+
+    return pGroup;
+  }
+
+  group.add(createPortal(WORLD.TUNNEL_X_START, +1)); // West portal extrudes +X into mountain
+  group.add(createPortal(WORLD.TUNNEL_X_END, -1));   // East portal extrudes -X into mountain
+
+  // Continuous horseshoe inner tunnel liner tube (BackSide)
+  const tLen = WORLD.TUNNEL_X_END - WORLD.TUNNEL_X_START + 0.8;
+  const tStart = WORLD.TUNNEL_X_START - 0.4;
+  const arcSegs = 28;
+  const ringPts = [];
+  ringPts.push([-hw, baseY]);
+  ringPts.push([-hw, wh]);
+  for (let i = 1; i < arcSegs; i++) {
+    const a = Math.PI - (i / arcSegs) * Math.PI;
+    ringPts.push([Math.cos(a) * ar, wh + Math.sin(a) * ar]);
+  }
+  ringPts.push([hw, wh]);
+  ringPts.push([hw, baseY]);
+
+  const xSegs = 36;
+  const pos = [];
+  const uvs = [];
+  const idx = [];
+  const pLen = ringPts.length;
+  for (let ix = 0; ix <= xSegs; ix++) {
+    const u = ix / xSegs;
+    const x = tStart + u * tLen;
+    for (let ip = 0; ip < pLen; ip++) {
+      const [zOff, ly] = ringPts[ip];
+      pos.push(x, WORLD.TRACK_Y + ly, zOff);
+      uvs.push(u, ip / (pLen - 1));
+    }
+  }
+  for (let ix = 0; ix < xSegs; ix++) {
+    const rA = ix * pLen, rB = (ix + 1) * pLen;
+    for (let ip = 0; ip < pLen - 1; ip++) {
+      idx.push(rA + ip, rA + ip + 1, rB + ip);
+      idx.push(rA + ip + 1, rB + ip + 1, rB + ip);
+    }
+  }
+  const linerGeo = new THREE.BufferGeometry();
+  linerGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  linerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  linerGeo.setIndex(idx);
+  linerGeo.computeVertexNormals();
+  const liner = new THREE.Mesh(linerGeo, innerRockMat);
+  group.add(liner);
+
+  // Solid dark tunnel floor slab (prevents sky void beneath sleepers inside culled zone)
+  const floorGeo = new THREE.BoxGeometry(tLen, 0.7, hw * 2 + 0.8);
+  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+  floorMesh.position.set((WORLD.TUNNEL_X_START + WORLD.TUNNEL_X_END) * 0.5, WORLD.TRACK_Y + baseY - 0.35, 0);
+  floorMesh.receiveShadow = true;
+  group.add(floorMesh);
+
+  // Protruding masonry arch ribs every 9.5m for dramatic parallax in Shot 4
+  const ribShape = new THREE.Shape();
+  ribShape.moveTo(-hw + 0.02, baseY);
+  ribShape.lineTo(-hw + 0.02, wh);
+  ribShape.absarc(0, wh, ar - 0.02, Math.PI, 0, true);
+  ribShape.lineTo(hw - 0.02, baseY);
+  ribShape.lineTo(hw - 0.42, baseY);
+  ribShape.lineTo(hw - 0.42, wh);
+  ribShape.absarc(0, wh, ar - 0.42, 0, Math.PI, false);
+  ribShape.lineTo(-hw + 0.42, baseY);
+  ribShape.closePath();
+
+  const ribGeo = new THREE.ExtrudeGeometry(ribShape, { depth: 0.72, bevelEnabled: false, curveSegments: 22 });
+  ribGeo.rotateY(Math.PI * 0.5);
+
+  const lampMat = new THREE.MeshBasicMaterial({ color: '#ffcf8a' });
+  const lampGeo = new THREE.BoxGeometry(0.18, 0.14, 0.12);
+
+  for (let rx = WORLD.TUNNEL_X_START + 9.5; rx < WORLD.TUNNEL_X_END - 4.0; rx += 9.5) {
+    const rib = new THREE.Mesh(ribGeo, ribMat);
+    rib.position.set(rx - 0.36, WORLD.TRACK_Y, 0);
+    group.add(rib);
+
+    // Tiny bulkhead safety lamp on each wall every second rib (subtle cinematic depth)
+    if (Math.round((rx - WORLD.TUNNEL_X_START) / 9.5) % 2 === 0) {
+      for (const s of [-1, 1]) {
+        const l = new THREE.Mesh(lampGeo, lampMat);
+        l.position.set(rx, WORLD.TRACK_Y + 3.45, s * (hw - 0.46));
+        group.add(l);
+      }
+    }
+  }
+
+  // Soft sunlit atmospheric glow card at east portal (ONLY active while inside tunnel Shot 4!)
+  const exitShape = new THREE.Shape();
+  exitShape.moveTo(-hw + 0.05, baseY);
+  exitShape.lineTo(-hw + 0.05, wh);
+  exitShape.absarc(0, wh, ar - 0.05, Math.PI, 0, true);
+  exitShape.lineTo(hw - 0.05, baseY);
+  exitShape.closePath();
+  const exitGeo = new THREE.ShapeGeometry(exitShape, 24);
+  exitGeo.rotateY(-Math.PI * 0.5);
+  const exitMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color('#ebf5fa') },
+      uAlpha: { value: 0.0 },
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vLocal;
+      void main() {
+        vLocal = position.zy; // rotated shape sits in Z-Y plane
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform vec3 uColor;
+      uniform float uAlpha;
+      varying vec2 vLocal;
+      void main() {
+        vec2 c = vec2(0.0, 3.3);
+        float r = length((vLocal - c) / vec2(4.35, 4.35));
+        float glow = pow(clamp(1.0 - r * 0.72, 0.0, 1.0), 1.5);
+        gl_FragColor = vec4(uColor, glow * uAlpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+    side: THREE.DoubleSide,
+  });
+  window.__tunnelExitGlowMat = exitMat;
+  window.__tunnelExitGlow = new THREE.Mesh(exitGeo, exitMat);
+  window.__tunnelExitGlow.position.set(WORLD.TUNNEL_X_END - 0.25, WORLD.TRACK_Y, 0);
+  window.__tunnelExitGlow.visible = false;
+  group.add(window.__tunnelExitGlow);
+
+  scene.add(group);
+}
+buildTunnel();
+
+// ----------------------------------------------------------------------------
+// 5.5 Alpine Lake Reflector (Custom Fresnel + Wave Distortion + Sun Glitter)
+// ----------------------------------------------------------------------------
+let lakeMaterial = null;
+let lakeMesh = null;
+
+function buildWaterSystems() {
+  // Canyon glacial stream at y = WORLD.RIVER_Y (-21.5)
+  const rPts = [];
+  const rSegs = 80;
+  for (let i = 0; i <= rSegs; i++) {
+    const z = lerp(-240, 240, i / rSegs);
+    const x = getRiverCenterX(z);
+    rPts.push([x - 10.5, z], [x + 10.5, z]);
+  }
+  const rPos = [], rUv = [], rIdx = [];
+  for (let i = 0; i <= rSegs; i++) {
+    const v = i / rSegs;
+    rPos.push(rPts[i * 2][0], WORLD.RIVER_Y, rPts[i * 2][1]);
+    rPos.push(rPts[i * 2 + 1][0], WORLD.RIVER_Y, rPts[i * 2 + 1][1]);
+    rUv.push(0, v, 1, v);
+  }
+  for (let i = 0; i < rSegs; i++) {
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    rIdx.push(a, c, b, b, c, d);
+  }
+  const rGeo = new THREE.BufferGeometry();
+  rGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+  rGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
+  rGeo.setIndex(rIdx);
+  rGeo.computeVertexNormals();
+  const rMat = new THREE.MeshStandardMaterial({
+    map: TEX.river,
+    color: '#4e8389',
+    roughness: 0.44,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.90,
+  });
+  const river = new THREE.Mesh(rGeo, rMat);
+  scene.add(river);
+
+  // Alpine Lake using THREE.Reflector clipped to an elliptical shape matching the terrain bowl
+  const lakeGeo = new THREE.CircleGeometry(1.0, 72);
+  lakeGeo.scale(WORLD.LAKE_RX * 1.015, WORLD.LAKE_RZ * 1.015, 1.0);
+  const customLakeShader = {
+    name: 'AlpineLakeReflectorShader',
+    uniforms: {
+      color: { value: null },
+      tDiffuse: { value: null },
+      textureMatrix: { value: null },
+      uTime: { value: 0.0 },
+      uSunDir: { value: SUN_VEC.clone() },
+      uFogColor: { value: new THREE.Color('#8fa8b2') },
+      uFogDensity: { value: 0.00118 },
+    },
+    vertexShader: /* glsl */`
+      uniform mat4 textureMatrix;
+      varying vec4 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vUv = textureMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform vec3 color;
+      uniform sampler2D tDiffuse;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      varying vec4 vUv;
+      varying vec3 vWorldPos;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        vec2 wp = vWorldPos.xz;
+        float dist = length(cameraPosition - vWorldPos);
+
+        // Distance-filtered organic wave normals (zero moire aliasing at far angles!)
+        float wFade = smoothstep(520.0, 90.0, dist);
+        vec2 p1 = wp * 0.075 + vec2(uTime * 0.09, -uTime * 0.06);
+        vec2 p2 = wp * 0.165 + vec2(-uTime * 0.11, uTime * 0.14);
+        float e = 0.25;
+        float n1 = vnoise(p1);
+        float gx1 = (vnoise(p1 + vec2(e, 0.0)) - n1) / e;
+        float gz1 = (vnoise(p1 + vec2(0.0, e)) - n1) / e;
+        float n2 = vnoise(p2);
+        float gx2 = (vnoise(p2 + vec2(e, 0.0)) - n2) / e;
+        float gz2 = (vnoise(p2 + vec2(0.0, e)) - n2) / e;
+        vec2 grad = (vec2(gx1, gz1) * 0.028 + vec2(gx2, gz2) * 0.015) * (0.42 + 0.58 * wFade);
+        // Gentle horizontal wind swell parallel to shoreline
+        grad.y += cos(wp.y * 0.22 + wp.x * 0.04 + uTime * 0.85) * 0.009;
+        vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
+
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float NdotV = max(dot(N, V), 0.001);
+        float fresnel = 0.18 + 0.80 * pow(1.0 - NdotV, 3.0);
+
+        // Distorted planar reflection sample
+        vec4 projUv = vUv;
+        float rippleAmt = mix(0.016, 0.004, smoothstep(50.0, 420.0, dist));
+        projUv.xy += N.xz * projUv.w * rippleAmt * 10.0;
+        vec3 reflCol = texture2DProj(tDiffuse, projUv).rgb;
+
+        // Deep glacial teal-slate water body tint (calibrated for ACES linear->sRGB contrast)
+        vec3 deepCol = vec3(0.015, 0.042, 0.068);
+        vec3 shallowTint = vec3(0.048, 0.105, 0.120);
+        float lakeNorm = length((wp - vec2(185.0, -275.0)) / vec2(185.0, 215.0));
+        vec3 waterBase = mix(deepCol, shallowTint, smoothstep(0.75, 1.02, lakeNorm));
+
+        vec3 col = mix(waterBase, reflCol * 0.92, clamp(fresnel, 0.30, 0.92));
+
+        // High-exponent golden sun reflection column toward SUN_DIR (smooth, moire-free!)
+        vec3 L = normalize(uSunDir);
+        vec3 H = normalize(L + V);
+        float NdotH = max(dot(N, H), 0.0);
+        float specTight = pow(NdotH, 320.0) * 3.2;
+        float specMid = pow(NdotH, 64.0) * 0.50;
+        float specBroad = pow(NdotH, 18.0) * 0.13;
+        vec3 sunCol = vec3(1.0, 0.82, 0.52);
+        col += sunCol * (specTight + specMid + specBroad);
+
+        // Soft organic sparkling shimmer concentrated strictly along the specular sun path
+        float spark = vnoise(wp * 0.38 + vec2(uTime * 0.35, -uTime * 0.28))
+                    * vnoise(wp * 0.72 + vec2(-uTime * 0.48, uTime * 0.42));
+        float pathMask = pow(max(dot(reflect(-V, vec3(0.0, 1.0, 0.0)), L), 0.0), 34.0);
+        col += sunCol * smoothstep(0.32, 0.72, spark) * pathMask * 1.55;
+
+        // Exponential fog match
+        float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+        col = mix(col, uFogColor, clamp(fogFactor, 0.0, 0.82));
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  };
+
+  const isCompactHiDPI = (renderer.getPixelRatio() > 1.5 && window.innerWidth < 800);
+  const reflSize = isCompactHiDPI ? 512 : 1024;
+  lakeMesh = new Reflector(lakeGeo, {
+    clipBias: 0.003,
+    textureWidth: reflSize,
+    textureHeight: reflSize,
+    color: 0x3b6070,
+    multisample: 0,
+    shader: customLakeShader,
+  });
+  // Ensure HDR HalfFloatType target when supported by GPU to prevent twilight banding
+  const rt = lakeMesh.getRenderTarget && lakeMesh.getRenderTarget();
+  const gl = renderer.getContext();
+  const canHalfFloat = renderer.capabilities.isWebGL2
+    ? Boolean(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
+    : Boolean(gl.getExtension('EXT_color_buffer_half_float'));
+  if (rt && rt.texture && canHalfFloat) {
+    rt.texture.type = THREE.HalfFloatType;
+    rt.texture.needsUpdate = true;
+  }
+  lakeMesh.rotation.x = -Math.PI * 0.5;
+  lakeMesh.position.set(WORLD.LAKE_CX, WORLD.WATER_Y, WORLD.LAKE_CZ);
+  lakeMaterial = lakeMesh.material;
+  scene.add(lakeMesh);
+}
+buildWaterSystems();
+
+// ----------------------------------------------------------------------------
+// 5.6 Distant Snow-Capped Alpine Peaks (22 sculpted ridged peaks behind lake)
+// ----------------------------------------------------------------------------
+function buildSnowPeaks() {
+  const group = new THREE.Group();
+  const rng = mulberry32(808);
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0.04,
+    flatShading: true,
+  });
+
+  const colRockDark = new THREE.Color('#2b3b4e');
+  const colRockMid  = new THREE.Color('#475c70');
+  const colSnow     = new THREE.Color('#f0f5fa');
+  const colSnowBlue = new THREE.Color('#c2d4e6');
+  const cTmp = new THREE.Color();
+
+  const peakCount = 22;
+  // Asymmetric sculpted massif height profile (dramatic central spires, lower flanks, zero sawtooth uniformity!)
+  const massifHeights = [
+    180, 215, 195, 240, 285, 210, 260, 235, 305, 248, 290,
+    330, 268, 225, 295, 255, 218, 270, 228, 198, 212, 185
+  ];
+  const peakFootZs = [];
+  window.__peakFootZs = peakFootZs;
+  for (let i = 0; i < peakCount; i++) {
+    const t = i / (peakCount - 1);
+    const px = lerp(-340, 680, t) + (rng() - 0.5) * 65;
+    let pz = -715 - Math.sin(t * Math.PI) * 140 - rng() * 170;
+    const peakH = massifHeights[i % massifHeights.length] * (0.85 + rng() * 0.22);
+    const baseR = 130 + rng() * 95;
+
+    const geo = new THREE.ConeGeometry(baseR, peakH, 18, 12);
+    const pos = geo.attributes.position;
+    const seedOff = i * 37.3;
+    const leanX = (rng() - 0.5) * 0.18;
+    const leanZ = (rng() - 0.5) * 0.14;
+    const stretchX = 0.85 + rng() * 0.55;
+
+    for (let k = 0; k < pos.count; k++) {
+      let x = pos.getX(k), y = pos.getY(k), z = pos.getZ(k);
+      const frac = clamp((y + peakH * 0.5) / peakH, 0, 1); // 0 base, 1 summit
+      if (frac > 0.02) {
+        const ang = Math.atan2(z, x);
+        // Sculpted asymmetric cirque ridges & wide base shoulders
+        const ridge = ridgedFbm2(Math.cos(ang) * 1.6 + seedOff, frac * 2.4 + Math.sin(ang) * 1.6, 3);
+        const radScale = (0.74 + ridge * 0.56 + (1.0 - frac) * 0.34);
+        x = (x * radScale * stretchX) + frac * peakH * leanX;
+        z = (z * radScale) + frac * peakH * leanZ;
+        y += (ridge - 0.45) * 32.0 * Math.sin(frac * Math.PI);
+      }
+      pos.setXYZ(k, x, y, z);
+    }
+    geo.computeVertexNormals();
+
+    // Crisp vertex color snow caps vs cool slate-blue granite cliffs
+    const norm = geo.attributes.normal;
+    const cols = new Float32Array(pos.count * 3);
+    for (let k = 0; k < pos.count; k++) {
+      const y = pos.getY(k);
+      const frac = clamp((y + peakH * 0.5) / peakH, 0, 1);
+      const ny = norm.getY(k);
+      const nx = norm.getX(k);
+      const snowLine = 0.36 + fbm2(pos.getX(k) * 0.015 + seedOff, pos.getZ(k) * 0.015, 2) * 0.11;
+      cTmp.copy(colRockDark).lerp(colRockMid, clamp(frac * 1.1 + nx * 0.3, 0, 1));
+      const snowFactor = smoothstep(snowLine, snowLine + 0.14, frac) * smoothstep(0.18, 0.55, ny);
+      const snowTone = colSnowBlue.clone().lerp(colSnow, smoothstep(0.46, 0.90, frac));
+      cTmp.lerp(snowTone, snowFactor);
+      cols[k * 3] = cTmp.r;
+      cols[k * 3 + 1] = cTmp.g;
+      cols[k * 3 + 2] = cTmp.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+
+    let maxLocalR = 0;
+    for (let k = 0; k < pos.count; k++) {
+      const r = Math.hypot(pos.getX(k), pos.getZ(k));
+      if (r > maxLocalR) maxLocalR = r;
+    }
+    if (pz + maxLocalR > -510.0) {
+      pz = -510.0 - maxLocalR;
+    }
+    peakFootZs.push(pz + maxLocalR);
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(px, WORLD.WATER_Y + peakH * 0.5 - 63.0, pz);
+    mesh.rotation.y = rng() * Math.PI * 2;
+    group.add(mesh);
+  }
+  scene.add(group);
+}
+buildSnowPeaks();
+
+// ----------------------------------------------------------------------------
+// 5.7 Conifer Forest (3 variants, 2,500+ instanced), Rocks, Wildflowers & Mist
+// ----------------------------------------------------------------------------
+function buildPineVariant(tiers, seed) {
+  const rng = mulberry32(seed);
+  // Slender natural timber trunk (normalized to height=1.0 -> base radius ~0.35m for a 22m tall pine)
+  const trunkGeo = new THREE.CylinderGeometry(0.014, 0.042, 0.62, 7);
+  trunkGeo.translate(0, 0.31, 0);
+
+  // Scalloped drooping multi-tier evergreen foliage merged into 1 BufferGeometry
+  const parts = [];
+  for (let i = 0; i < tiers; i++) {
+    const f = i / Math.max(1, tiers - 1);
+    const r = lerp(0.56, 0.14, f) * (0.88 + rng() * 0.24);
+    const h = lerp(0.32, 0.24, f) * (0.90 + rng() * 0.22);
+    const y = lerp(0.24, 0.89, f);
+    const cone = new THREE.ConeGeometry(r, h, 8, 2);
+    const p = cone.attributes.position;
+    for (let k = 0; k < p.count; k++) {
+      let vx = p.getX(k), vy = p.getY(k), vz = p.getZ(k);
+      if (vy < 0) {
+        // Drooping irregular branch tips
+        const ang = Math.atan2(vz, vx);
+        const sag = 0.025 + 0.028 * Math.sin(ang * 3.0 + i * 2.1);
+        const flare = 0.86 + 0.26 * Math.abs(Math.sin(ang * 2.5 + seed + i));
+        vx *= flare;
+        vz *= flare;
+        vy -= sag;
+      }
+      p.setXYZ(k, vx, vy, vz);
+    }
+    cone.rotateZ((rng() - 0.5) * 0.06);
+    cone.rotateX((rng() - 0.5) * 0.06);
+    cone.translate(0, y, 0);
+    cone.computeVertexNormals();
+    parts.push(cone);
+  }
+  const foliageGeo = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  return { trunkGeo, foliageGeo };
+}
+
+const mistSprites = [];
+
+function buildVegetationAndAtmosphere() {
+  const rng = mulberry32(909);
+
+  // 3 distinct pine variants
+  const variants = [
+    buildPineVariant(5, 11),
+    buildPineVariant(6, 22),
+    buildPineVariant(8, 33),
+  ];
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#453528', roughness: 0.94, metalness: 0.02 });
+  const foliageMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86, metalness: 0.03, flatShading: true });
+  const palette = [
+    new THREE.Color('#1d382f'),
+    new THREE.Color('#28493a'),
+    new THREE.Color('#345845'),
+  ];
+
+  const buckets = [[], [], []];
+
+  // Signature framing pine left/outside Shot 1 foreground (guarded clear of rails!)
+  {
+    const fx = S1_AX - 2.6, fz = S1_AZ + 7.2;
+    if (getDistToTrack(fx, fz, false).dist > 6.5) {
+      const fy = sampleTerrainHeight(fx, fz);
+      buckets[2].push({ x: fx, y: fy - 0.6, z: fz, h: 24.0, r: 9.8, rot: 0.8, ci: 0 });
+    }
+  }
+
+  // Scatter dense pines across alpine zones with strict clearance
+  const attempts = 12500;
+  let placed = 0;
+  for (let i = 0; i < attempts && placed < 2650; i++) {
+    // Bias density across Zone 1, canyon rims, tunnel mountain flanks & lake shores
+    let x, z;
+    const pick = rng();
+    if (pick < 0.36) {
+      // Zone 1 misty forest
+      x = lerp(-540, -125, rng());
+      z = lerp(-170, 260, rng());
+    } else if (pick < 0.60) {
+      // Canyon flanks & tunnel mountain shoulders
+      x = lerp(-150, 265, rng());
+      z = lerp(-240, 230, rng());
+    } else if (pick < 0.86) {
+      // Lake perimeter & eastern forest slopes
+      x = lerp(20, 560, rng());
+      z = lerp(-560, -25, rng());
+    } else {
+      // Zone 5 & 6 northwest alpine valley & twilight outer fill
+      x = lerp(-620, 560, rng());
+      z = lerp(-560, 260, rng());
+    }
+
+    const hTree = 12.0 + rng() * 15.0; // 12m - 27m
+    if (isPropBlocked(x, z, 1.8, hTree)) continue;
+
+    const y = sampleTerrainHeight(x, z);
+    // Avoid ultra-high rocky peaks
+    if (y > 76.0) continue;
+    // Slight slope limit so trees sit believably
+    const y2 = sampleTerrainHeight(x + 2.5, z);
+    const y3 = sampleTerrainHeight(x, z + 2.5);
+    if (Math.hypot(y2 - y, y3 - y) > 3.6) continue;
+
+    const vi = Math.floor(rng() * 3);
+    buckets[vi].push({
+      x,
+      y: y - 0.6, // sunken 0.6m so roots never float on slopes
+      z,
+      h: hTree,
+      r: hTree * (0.42 + rng() * 0.14),
+      rot: rng() * Math.PI * 2,
+      ci: Math.floor(rng() * palette.length),
+    });
+    placed++;
+  }
+
+  for (let vi = 0; vi < 3; vi++) {
+    const list = buckets[vi];
+    if (list.length === 0) continue;
+    const tMesh = new THREE.InstancedMesh(variants[vi].trunkGeo, trunkMat, list.length);
+    const fMesh = new THREE.InstancedMesh(variants[vi].foliageGeo, foliageMat, list.length);
+    tMesh.castShadow = true; tMesh.receiveShadow = true;
+    fMesh.castShadow = true; fMesh.receiveShadow = true;
+
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      _quat.setFromAxisAngle(UP_VEC, it.rot);
+      _v1.set(it.x, it.y, it.z);
+      _v2.set(it.r, it.h, it.r);
+      _mat4.compose(_v1, _quat, _v2);
+      tMesh.setMatrixAt(i, _mat4);
+      fMesh.setMatrixAt(i, _mat4);
+
+      const jitter = 0.84 + rng() * 0.34;
+      _color.copy(palette[it.ci]).multiplyScalar(jitter);
+      fMesh.setColorAt(i, _color);
+    }
+    tMesh.instanceMatrix.needsUpdate = true;
+    fMesh.instanceMatrix.needsUpdate = true;
+    if (fMesh.instanceColor) fMesh.instanceColor.needsUpdate = true;
+    scene.add(tMesh, fMesh);
+  }
+
+  // Granite boulders scattered on slopes, canyon floor & gravel shore
+  const rockGeo = new THREE.IcosahedronGeometry(1.0, 1);
+  const rp = rockGeo.attributes.position;
+  for (let k = 0; k < rp.count; k++) {
+    const x = rp.getX(k), y = rp.getY(k), z = rp.getZ(k);
+    const disp = 0.72 + fbm2(x * 1.9 + 5.1, z * 1.9 + y * 1.3, 2) * 0.42;
+    rp.setXYZ(k, x * disp, y * disp * 0.72, z * disp);
+  }
+  rockGeo.computeVertexNormals();
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.90, metalness: 0.04, flatShading: true });
+  const rockList = [];
+  window.__rockList = rockList;
+  for (let i = 0; i < 2400 && rockList.length < 340; i++) {
+    const rx = lerp(-480, 440, rng());
+    const rz = lerp(-540, 220, rng());
+    const rad = 0.9 + rng() * 2.8;
+    if (isPropBlocked(rx, rz, rad, rad * 1.4)) continue;
+    const ry = sampleTerrainHeight(rx, rz);
+    rockList.push({ x: rx, y: ry - rad * 0.25, z: rz, rad, rot: rng() * Math.PI * 2 });
+  }
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockList.length);
+  rocks.castShadow = true; rocks.receiveShadow = true;
+  for (let i = 0; i < rockList.length; i++) {
+    const rk = rockList[i];
+    _quat.setFromAxisAngle(UP_VEC, rk.rot);
+    _v1.set(rk.x, rk.y, rk.z);
+    _v2.set(rk.rad * (0.9 + rng() * 0.5), rk.rad * (0.65 + rng() * 0.4), rk.rad * (0.9 + rng() * 0.5));
+    _mat4.compose(_v1, _quat, _v2);
+    rocks.setMatrixAt(i, _mat4);
+    const rv = 0.36 + rng() * 0.14;
+    _color.setRGB(rv * 0.96, rv * 1.0, rv * 1.04);
+    rocks.setColorAt(i, _color);
+  }
+  rocks.instanceMatrix.needsUpdate = true;
+  if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+  scene.add(rocks);
+
+  // Zone 1 exit meadow wildflowers (lavender #9d90c2 & cream white) + low ferns
+  const flowerGeo = new THREE.DodecahedronGeometry(0.18, 0);
+  const flowerMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75, metalness: 0.0 });
+  const flowers = [];
+  for (let i = 0; i < 650; i++) {
+    const fx = lerp(-235, -135, rng());
+    const fz = lerp(-36, 48, rng());
+    const { dist: dTr } = getDistToTrack(fx, fz, false);
+    if (dTr < 4.6) continue;
+    const fy = sampleTerrainHeight(fx, fz);
+    flowers.push({ x: fx, y: fy + 0.14, z: fz, s: 0.7 + rng() * 1.1, lavender: rng() > 0.35 });
+  }
+  const flowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, flowers.length);
+  for (let i = 0; i < flowers.length; i++) {
+    const fl = flowers[i];
+    _quat.setFromAxisAngle(UP_VEC, rng() * Math.PI * 2);
+    _v1.set(fl.x, fl.y, fl.z);
+    _v2.set(fl.s, fl.s * 0.7, fl.s);
+    _mat4.compose(_v1, _quat, _v2);
+    flowerMesh.setMatrixAt(i, _mat4);
+    if (fl.lavender) _color.set('#9d90c2');
+    else _color.set('#e8e4d4');
+    flowerMesh.setColorAt(i, _color);
+  }
+  flowerMesh.instanceMatrix.needsUpdate = true;
+  if (flowerMesh.instanceColor) flowerMesh.instanceColor.needsUpdate = true;
+  scene.add(flowerMesh);
+
+  // Low-lying volumetric feathered mist cards (Zone 1 forest, Zone 2 canyon, Zone 4 lake)
+  const mistMatBase = (opacity, tint) => new THREE.MeshBasicMaterial({
+    map: TEX.mist,
+    color: tint,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const mistGeo = new THREE.PlaneGeometry(1, 1);
+
+  const addMistPatch = (x, y, z, w, h, opacity, tint, speed) => {
+    const mat = mistMatBase(opacity, tint);
+    const m = new THREE.Mesh(mistGeo, mat);
+    m.position.set(x, y, z);
+    m.scale.set(w, h, 1);
+    scene.add(m);
+    mistSprites.push({ mesh: m, mat, baseOpacity: opacity, baseX: x, baseY: y, baseZ: z, speed, phase: rng() * Math.PI * 2 });
+  };
+
+  // Zone 1 forest mist
+  for (let i = 0; i < 24; i++) {
+    const mx = lerp(-440, -145, rng());
+    const mz = lerp(-30, 130, rng());
+    const my = sampleTerrainHeight(mx, mz) + 3.5 + rng() * 5.0;
+    addMistPatch(mx, my, mz, 38 + rng() * 34, 14 + rng() * 10, 0.16 + rng() * 0.07, '#c7d5dc', 0.35 + rng() * 0.35);
+  }
+  // Zone 2 canyon floor mist hovering above river (-12m to -2m)
+  for (let i = 0; i < 22; i++) {
+    const mx = WORLD.CANYON_CENTER_X + (rng() - 0.5) * 65;
+    const mz = lerp(-150, 120, rng());
+    const my = lerp(-12, -2, rng());
+    addMistPatch(mx, my, mz, 58 + rng() * 44, 18 + rng() * 12, 0.18 + rng() * 0.06, '#d3e0e4', 0.5 + rng() * 0.4);
+  }
+  // Zone 4 lake surface low morning mist (2.5m - 9.0m above WATER_Y)
+  for (let i = 0; i < 16; i++) {
+    const ang = rng() * Math.PI * 2;
+    const rad = rng() * 0.72;
+    const mx = WORLD.LAKE_CX + Math.cos(ang) * WORLD.LAKE_RX * rad;
+    const mz = WORLD.LAKE_CZ + Math.sin(ang) * WORLD.LAKE_RZ * rad;
+    const my = WORLD.WATER_Y + lerp(2.5, 9.0, rng());
+    addMistPatch(mx, my, mz, 64 + rng() * 48, 13 + rng() * 9, 0.14 + rng() * 0.06, '#dce6ec', 0.25 + rng() * 0.25);
+  }
+}
+buildVegetationAndAtmosphere();
+
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 5.9 NEW STORY CHAPTERS: Twin-Tier Waterfall, Alpenhof Alpine Village Station
+// ----------------------------------------------------------------------------
+const zone5FX = {
+  waterfallTex: null,
+  wfMat: null,
+  smokeMat: null,
+  smokePuffs: [],
+  villageLampLights: [],
+  villageGlowMats: [],
+  stationPlatformInnerEdgeDist: 0,
+  stationBasisDet: 0,
+  waterfallTopGap: 99,
+};
+
+function createWaterfallTexture() {
+  const c = makeCanvas(128, 256), ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 128, 0);
+  g.addColorStop(0.0, 'rgba(130,195,212,0.0)');
+  g.addColorStop(0.18, 'rgba(175,222,232,0.72)');
+  g.addColorStop(0.50, 'rgba(235,248,252,0.92)');
+  g.addColorStop(0.82, 'rgba(175,222,232,0.72)');
+  g.addColorStop(1.0, 'rgba(130,195,212,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 256);
+  const rng = mulberry32(1505);
+  for (let i = 0; i < 160; i++) {
+    const x = 14 + rng() * 100;
+    const y = rng() * 256;
+    const h = 22 + rng() * 58;
+    const w = 1.5 + rng() * 3.8;
+    ctx.fillStyle = `rgba(255,255,255,${0.22 + rng() * 0.45})`;
+    ctx.fillRect(x, y, w, h);
+  }
+  return makeTexture(c, 1, 2, true);
+}
+
+function buildWaterfallAndVillage() {
+  // === A. Twin-Tier Glacial Waterfall & Cliff Backdrop north of Zone 5 track ===
+  const wfGroup = new THREE.Group();
+  const wfBaseX = WATERFALL_POS.x + 10.0;
+  const wfBaseZ = WATERFALL_POS.z - 30.0;
+  const cliffMat = new THREE.MeshStandardMaterial({ color: '#4a5661', roughness: 0.94, metalness: 0.04, flatShading: true });
+  const snowCapMat = new THREE.MeshStandardMaterial({ color: '#e6eff6', roughness: 0.88, metalness: 0.02, flatShading: true });
+
+  // Steep organic alpine cliff wall directly behind waterfall streams (so streams anchor cleanly!)
+  const cliffCenterZ = wfBaseZ - 14.5;
+  const cliffGeo = new THREE.BoxGeometry(72.0, 62.0, 24.0, 12, 8, 4);
+  const cp = cliffGeo.attributes.position;
+  for (let k = 0; k < cp.count; k++) {
+    let vx = cp.getX(k), vy = cp.getY(k), vz = cp.getZ(k);
+    const hFrac = clamp((vy + 31.0) / 62.0, 0, 1);
+    const sideTaper = 1.0 - Math.pow(Math.abs(vx) / 36.0, 2.2) * 0.45;
+    vy = -31.0 + (vy + 31.0) * sideTaper;
+    // Slight backward batter near summit (z moves -3.5m at top) so streams hug face cleanly
+    if (vz > 0) vz -= hFrac * 3.5;
+    const n = fbm2(vx * 0.08 + 3.1, vy * 0.08 + vz * 0.06, 3);
+    cp.setXYZ(k, vx + n * 2.8, vy + n * 2.0, vz + n * 1.4);
+  }
+  cliffGeo.computeVertexNormals();
+  const cliffMesh = new THREE.Mesh(cliffGeo, cliffMat);
+  cliffMesh.position.set(wfBaseX, WORLD.TRACK_Y + 25.0, cliffCenterZ);
+  cliffMesh.receiveShadow = true;
+  cliffMesh.castShadow = true;
+  wfGroup.add(cliffMesh);
+
+  // Flanking side crag for natural silhouette
+  const cragGeo = new THREE.ConeGeometry(28.0, 48.0, 10, 5);
+  const crag = new THREE.Mesh(cragGeo, cliffMat);
+  crag.position.set(wfBaseX - 38.0, WORLD.TRACK_Y + 14.0, cliffCenterZ - 4.0);
+  wfGroup.add(crag);
+
+  // Foam-lipped crest rock ledge masking top outflow edge
+  const lipMat = new THREE.MeshStandardMaterial({ color: '#c4dce3', roughness: 0.72 });
+  const lip1 = new THREE.Mesh(new THREE.BoxGeometry(12.5, 2.6, 5.5), lipMat);
+  lip1.position.set(wfBaseX - 3.5, WORLD.TRACK_Y + 46.5, cliffCenterZ + 8.8);
+  const lip2 = new THREE.Mesh(new THREE.BoxGeometry(7.8, 2.2, 4.8), lipMat);
+  lip2.position.set(wfBaseX + 9.5, WORLD.TRACK_Y + 37.5, cliffCenterZ + 9.2);
+  wfGroup.add(lip1, lip2);
+
+  // Cascading animated waterfall ribbons anchored directly into cliff front face (z = cliffCenterZ + 12 - batter)
+  zone5FX.waterfallTex = createWaterfallTexture();
+  const wfMat = new THREE.MeshBasicMaterial({
+    map: zone5FX.waterfallTex,
+    color: '#e8f7fb',
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  zone5FX.wfMat = wfMat;
+
+  const stream1 = new THREE.Mesh(new THREE.PlaneGeometry(11.0, 50.0), wfMat);
+  stream1.position.set(wfBaseX - 3.5, WORLD.TRACK_Y + 21.8, cliffCenterZ + 10.6);
+  stream1.rotation.x = -0.065;
+  wfGroup.add(stream1);
+
+  const stream2 = new THREE.Mesh(new THREE.PlaneGeometry(6.5, 40.5), wfMat);
+  stream2.position.set(wfBaseX + 9.5, WORLD.TRACK_Y + 17.5, cliffCenterZ + 11.2);
+  stream2.rotation.x = -0.065;
+  wfGroup.add(stream2);
+
+  // Compute actual top gap against cliff front face (|topZ - cliffFrontAtTopZ|)
+  const s1TopZ = stream1.position.z - Math.sin(0.065) * 25.0;
+  const s2TopZ = stream2.position.z - Math.sin(0.065) * 20.25;
+  const cliffFrontTopZ = cliffCenterZ + 12.0 - 3.5; // front face battered back -3.5m at summit
+  zone5FX.waterfallTopGap = Math.max(Math.abs(s1TopZ - cliffFrontTopZ), Math.abs(s2TopZ - cliffFrontTopZ));
+
+  // Turquoise plunge pool disc
+  const poolMat = new THREE.MeshStandardMaterial({
+    color: '#4c8e9c',
+    roughness: 0.22,
+    metalness: 0.20,
+    transparent: true,
+    opacity: 0.90,
+  });
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(18.5, 32), poolMat);
+  pool.rotation.x = -Math.PI * 0.5;
+  pool.position.set(wfBaseX, WORLD.TRACK_Y - 1.55, wfBaseZ);
+  wfGroup.add(pool);
+
+  // Plunge-pool spray mist clouds
+  for (let i = 0; i < 6; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: TEX.mist,
+      color: '#e6f2f6',
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(24 + i * 3, 12 + i * 2), mat);
+    m.position.set(wfBaseX + (i - 2.5) * 4.2, WORLD.TRACK_Y + 1.2 + (i % 3) * 1.4, wfBaseZ - 4.5 + (i % 2) * 3.0);
+    wfGroup.add(m);
+    mistSprites.push({ mesh: m, mat, baseOpacity: 0.26, baseX: m.position.x, baseY: m.position.y, baseZ: m.position.z, speed: 0.9, phase: i * 1.3 });
+  }
+  scene.add(wfGroup);
+
+  // === B. Alpenhof Timber Village Station (RIGHT-HANDED basis, det = +1.0!) ===
+  const stGroup = new THREE.Group();
+  // Local station frame: +Z along tangent T, +X toward SOUTH (-STATION_R), -X toward NORTH (+STATION_R)
+  const stLeft = STATION_R.clone().negate();
+  const stBasis = new THREE.Matrix4().makeBasis(stLeft, UP_VEC, STATION_T);
+  zone5FX.stationBasisDet = stBasis.determinant();
+  stBasis.setPosition(STATION_POS);
+  stGroup.matrixAutoUpdate = false;
+  stGroup.matrix.copy(stBasis);
+  stGroup.matrixWorldNeedsUpdate = true;
+  stGroup.updateMatrixWorld(true);
+
+  const timberDark = new THREE.MeshStandardMaterial({ color: '#453123', roughness: 0.88, metalness: 0.04 });
+  const timberWarm = new THREE.MeshStandardMaterial({ color: '#7a5838', roughness: 0.84, metalness: 0.03 });
+  const plasterMat = new THREE.MeshStandardMaterial({ color: '#ded6c5', roughness: 0.90, metalness: 0.02 });
+  const roofSlate  = new THREE.MeshStandardMaterial({ color: '#39414a', roughness: 0.78, metalness: 0.14 });
+  const stoneBase  = new THREE.MeshStandardMaterial({ map: TEX.masonry.map, color: '#7c7e7c', roughness: 0.92 });
+  const platDeck   = new THREE.MeshStandardMaterial({ map: TEX.wood, color: '#6b533e', roughness: 0.88 });
+  const winGlowMat = new THREE.MeshStandardMaterial({
+    color: '#ffe2a6',
+    emissive: '#ffb957',
+    emissiveIntensity: 0.45,
+    roughness: 0.2,
+  });
+  const lampBulbMat = new THREE.MeshBasicMaterial({ color: '#ffe8b5' });
+  zone5FX.villageGlowMats.push(winGlowMat);
+
+  // Helper: place timber chalet with stone base, pitched gable roof, glowing windows & chimney smoke
+  const smokeMat = new THREE.MeshBasicMaterial({
+    map: TEX.mist,
+    color: '#e6eaee',
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  zone5FX.smokeMat = smokeMat;
+  function addChalet(lx, lz, w, d, h, rotY = 0, isStation = false) {
+    const g = new THREE.Group();
+    g.position.set(lx, -0.65, lz);
+    g.rotation.y = rotY;
+
+    // Deep stone foundation extending 10m below floor with world-scaled masonry UVs
+    const baseGeo = new THREE.BoxGeometry(w + 0.4, 11.4, d + 0.4);
+    applyBoxMasonryUVs(baseGeo, w + 0.4, 11.4, d + 0.4, 5.5);
+    const base = new THREE.Mesh(baseGeo, stoneBase);
+    base.position.y = -4.3;
+    base.castShadow = true; base.receiveShadow = true;
+    g.add(base);
+
+    // Lower plastered wall + upper timber story
+    const wall1 = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.55, d), isStation ? timberWarm : plasterMat);
+    wall1.position.y = 1.4 + h * 0.275;
+    wall1.castShadow = true; wall1.receiveShadow = true;
+    g.add(wall1);
+
+    const wall2 = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, h * 0.48, d + 0.5), timberWarm);
+    wall2.position.y = 1.4 + h * 0.55 + h * 0.24;
+    wall2.castShadow = true; wall2.receiveShadow = true;
+    g.add(wall2);
+
+    // Pitched chalet gable roof (extruded triangle with generous eaves)
+    const rShape = new THREE.Shape();
+    const rw = w * 0.68, rh = h * 0.56;
+    rShape.moveTo(-rw, 0);
+    rShape.lineTo(rw, 0);
+    rShape.lineTo(0, rh);
+    rShape.closePath();
+    const rGeo = new THREE.ExtrudeGeometry(rShape, { depth: d + 2.2, bevelEnabled: false });
+    rGeo.translate(0, 1.4 + h * 1.02, -(d + 2.2) * 0.5);
+    const roof = new THREE.Mesh(rGeo, roofSlate);
+    roof.castShadow = true; roof.receiveShadow = true;
+    g.add(roof);
+
+    // Thin crisp snow trim on roof ridge
+    const ridgeSnow = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.3, d + 2.2), snowCapMat);
+    ridgeSnow.position.set(0, 1.4 + h * 1.02 + rh, 0);
+    g.add(ridgeSnow);
+
+    // Glowing warm windows on front/back/side faces
+    const wGeo = new THREE.BoxGeometry(1.15, 1.25, 0.14);
+    for (const fz of [-1, 1]) {
+      for (const wx of [-w * 0.26, w * 0.26]) {
+        const win = new THREE.Mesh(wGeo, winGlowMat);
+        win.position.set(wx, 1.4 + h * 0.30, fz * (d * 0.5 + 0.04));
+        g.add(win);
+        const win2 = new THREE.Mesh(wGeo, winGlowMat);
+        win2.position.set(wx, 1.4 + h * 0.78, fz * (d * 0.5 + 0.28));
+        g.add(win2);
+      }
+    }
+    for (const fx of [-1, 1]) {
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 1.25), winGlowMat);
+      sw.position.set(fx * (w * 0.5 + 0.04), 1.4 + h * 0.32, 0);
+      g.add(sw);
+    }
+
+    // Stone chimney + animated rising smoke puffs
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.8, 0.9), stoneBase);
+    ch.position.set(w * 0.22, 1.4 + h * 1.02 + rh * 0.65, -d * 0.18);
+    g.add(ch);
+    for (let s = 0; s < 4; s++) {
+      const puff = new THREE.Mesh(new THREE.PlaneGeometry(2.4 + s * 0.8, 2.4 + s * 0.8), smokeMat);
+      puff.position.set(ch.position.x, ch.position.y + 2.2 + s * 2.1, ch.position.z);
+      g.add(puff);
+      zone5FX.smokePuffs.push({ mesh: puff, baseY: ch.position.y + 2.2, baseX: ch.position.x, baseZ: ch.position.z, phase: s * 0.25 + lx * 0.1 });
+    }
+    stGroup.add(g);
+  }
+
+  // Timber railway platform on NORTH side (-X in right-handed station frame, inner edge at -3.40m -> 1.95m clear of train!)
+  const platInnerDist = 3.40;
+  const platW = 4.60;
+  const platLen = 46.0;
+  zone5FX.stationPlatformInnerEdgeDist = platInnerDist;
+  const platMesh = new THREE.Mesh(new THREE.BoxGeometry(platW, 1.15, platLen), platDeck);
+  platMesh.position.set(-(platInnerDist + platW * 0.5), 0.38, 0);
+  platMesh.castShadow = true; platMesh.receiveShadow = true;
+  stGroup.add(platMesh);
+
+  // Subtle cream safety edge stripe along platform
+  const edgeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, platLen - 0.4), new THREE.MeshBasicMaterial({ color: '#dfd7bc' }));
+  edgeStripe.position.set(-(platInnerDist + 0.32), 0.97, 0);
+  stGroup.add(edgeStripe);
+
+  // Covered timber awning canopy over station platform
+  const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(platW + 0.4, 0.28, 24.0), roofSlate);
+  canopyRoof.position.set(-(platInnerDist + platW * 0.5 + 0.2), 4.35, 0);
+  canopyRoof.rotation.z = 0.10;
+  canopyRoof.castShadow = true;
+  stGroup.add(canopyRoof);
+  for (const pz of [-10.0, -3.5, 3.5, 10.0]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.45, 0.24), timberDark);
+    post.position.set(-(platInnerDist + platW * 0.42), 2.65, pz);
+    stGroup.add(post);
+  }
+
+  // Timber station benches
+  for (const bz of [-14.0, -6.5, 6.5, 14.0]) {
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.48, 2.6), timberDark);
+    bench.position.set(-(platInnerDist + 2.8), 1.18, bz);
+    stGroup.add(bench);
+  }
+
+  // Warm vintage platform streetlamps + PointLight pools
+  for (const lz of [-18.5, -9.0, 0.0, 9.0, 18.5]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 3.8, 6), timberDark);
+    pole.position.set(-(platInnerDist + 1.1), 2.85, lz);
+    stGroup.add(pole);
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), lampBulbMat);
+    globe.position.set(-(platInnerDist + 1.1), 4.85, lz);
+    stGroup.add(globe);
+    if (lz === -9.0 || lz === 0.0 || lz === 9.0) {
+      const pl = new THREE.PointLight('#ffca7a', 4.0, 32.0, 1.4);
+      pl.position.set(-(platInnerDist + 1.1), 4.6, lz);
+      stGroup.add(pl);
+      zone5FX.villageLampLights.push(pl);
+    }
+  }
+
+  // Station House ("Alpenhof") + 4 cozy hillside alpine chalets behind platform (-X north side)
+  addChalet(-(platInnerDist + platW + 5.2), 0.0, 9.2, 13.5, 5.2, 0.0, true);
+  addChalet(-(platInnerDist + platW + 15.0), -16.5, 7.6, 8.8, 4.6, -0.22, false);
+  addChalet(-(platInnerDist + platW + 18.5), 13.5, 8.2, 9.4, 5.4, 0.18, false);
+  addChalet(-(platInnerDist + platW + 28.0), -3.0, 7.2, 8.2, 4.8, -0.08, false);
+  // South meadow chalet placed clear of Shot 13 camera corridor (+38.0, 26.0)
+  addChalet(38.0, 26.0, 7.4, 8.4, 4.5, 0.32, false);
+
+  scene.add(stGroup);
+}
+buildWaterfallAndVillage();
+
+// 5.8 3-Car Vintage Alpine Express (Bogie Chord Alignment!)
+// ----------------------------------------------------------------------------
+const trainParts = {
+  cars: [],
+  gangways: [],
+  windowMats: [],
+  wheelMeshes: [],
+  headSpotLights: [],
+  headCones: [],
+};
+
+function createBogieMesh(darkMetalMat, wheelMat) {
+  const g = new THREE.Group();
+  // Side frames
+  const sideGeo = new THREE.BoxGeometry(0.18, 0.36, DIM.BOGIE_WHEELBASE + 0.9);
+  for (const sx of [-1, 1]) {
+    const sf = new THREE.Mesh(sideGeo, darkMetalMat);
+    sf.position.set(sx * 1.02, DIM.WHEEL_R + 0.08, 0);
+    g.add(sf);
+  }
+  // Bolster crossbar
+  const bolster = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.32, 0.58), darkMetalMat);
+  bolster.position.set(0, DIM.WHEEL_R + 0.32, 0);
+  g.add(bolster);
+
+  // 2 axles + 4 flanged wheels (bottom EXACTLY at y = 0.00!)
+  const wheelGeo = new THREE.CylinderGeometry(DIM.WHEEL_R, DIM.WHEEL_R, 0.13, 18);
+  wheelGeo.rotateZ(Math.PI * 0.5);
+  const flangeGeo = new THREE.CylinderGeometry(DIM.WHEEL_R + 0.035, DIM.WHEEL_R + 0.035, 0.03, 18);
+  flangeGeo.rotateZ(Math.PI * 0.5);
+  const axleGeo = new THREE.CylinderGeometry(0.07, 0.07, DIM.GAUGE + 0.25, 10);
+  axleGeo.rotateZ(Math.PI * 0.5);
+
+  for (const sz of [-1, 1]) {
+    const zAx = sz * DIM.BOGIE_WHEELBASE * 0.5;
+    const axGroup = new THREE.Group();
+    axGroup.position.set(0, DIM.WHEEL_R, zAx);
+    axGroup.add(new THREE.Mesh(axleGeo, darkMetalMat));
+    for (const sx of [-1, 1]) {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(sx * DIM.HALF_GAUGE, 0, 0);
+      axGroup.add(w);
+      const fl = new THREE.Mesh(flangeGeo, wheelMat);
+      fl.position.set(sx * (DIM.HALF_GAUGE - 0.065), 0, 0);
+      axGroup.add(fl);
+    }
+    g.add(axGroup);
+    trainParts.wheelMeshes.push(axGroup);
+  }
+  return g;
+}
+
+function createNameplateTexture() {
+  const c = makeCanvas(256, 48), ctx = c.getContext('2d');
+  ctx.fillStyle = '#173832';
+  ctx.fillRect(0, 0, 256, 48);
+  ctx.strokeStyle = '#dfd7bc';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 248, 40);
+  ctx.fillStyle = '#f2e8ca';
+  ctx.font = 'bold 20px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ALPEN EXPRESS', 128, 25);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createMicroRoughnessMap() {
+  const c = makeCanvas(128, 128), ctx = c.getContext('2d');
+  ctx.fillStyle = '#686868';
+  ctx.fillRect(0, 0, 128, 128);
+  const rng = mulberry32(1909);
+  for (let i = 0; i < 1200; i++) {
+    const v = 86 + Math.floor(rng() * 52);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(rng() * 128, rng() * 128, 2 + rng() * 4, 1 + rng() * 2);
+  }
+  return makeTexture(c, 3, 1, false);
+}
+
+const TRAIN_MATS = (() => {
+  const roughMap = createMicroRoughnessMap();
+  const winGlassMat = new THREE.MeshStandardMaterial({
+    map: TEX.windowGlow,
+    color: '#4e636e',
+    emissive: '#8f6f3b',
+    emissiveMap: TEX.windowGlow,
+    emissiveIntensity: 0.52,
+    roughness: 0.18,
+    metalness: 0.52,
+  });
+  trainParts.windowMats.push(winGlassMat);
+  return {
+    greenMat: new THREE.MeshStandardMaterial({
+      color: '#1e5a51',
+      roughness: 0.44,
+      roughnessMap: roughMap,
+      metalness: 0.24,
+    }),
+    creamMat: new THREE.MeshStandardMaterial({ color: '#e6dec4', roughness: 0.42, metalness: 0.12 }),
+    roofMat: new THREE.MeshStandardMaterial({ color: '#53626c', roughness: 0.56, roughnessMap: roughMap, metalness: 0.34 }),
+    darkMat: new THREE.MeshStandardMaterial({ color: '#232a30', roughness: 0.62, metalness: 0.55 }),
+    winFrameMat: new THREE.MeshStandardMaterial({ color: '#2d353c', roughness: 0.36, metalness: 0.70 }),
+    winGlassMat,
+    plateMat: new THREE.MeshStandardMaterial({ map: createNameplateTexture(), roughness: 0.35, metalness: 0.30 }),
+  };
+})();
+
+function createTrainCar(spec, index) {
+  const carGroup = new THREE.Group();
+  const len = spec.len;
+  const hw = DIM.CAR_HALF_W; // 1.45
+  const { greenMat, creamMat, roofMat, darkMat, winFrameMat, winGlassMat, plateMat } = TRAIN_MATS;
+
+  // Warm window spill lights aligned to camera-facing SOUTH wall (car local -X -> world +Z when heading +X)
+  if (!trainParts.spillLights) trainParts.spillLights = [];
+  if (!trainParts.northSpillLights) trainParts.northSpillLights = [];
+  if (index === 0 || index === 1) {
+    const spill = new THREE.PointLight('#ffca7a', 0.0, 28.0, 1.4);
+    spill.position.set(-(DIM.CAR_HALF_W + 0.85), DIM.CAR_FLOOR_Y + 1.8, 0.0);
+    carGroup.add(spill);
+    trainParts.spillLights.push(spill);
+  }
+  if (index === 0) {
+    const nSpill = new THREE.PointLight('#ffd699', 0.0, 22.0, 1.5);
+    nSpill.position.set(DIM.CAR_HALF_W + 0.85, DIM.CAR_FLOOR_Y + 1.8, 0.0);
+    carGroup.add(nSpill);
+    trainParts.northSpillLights.push(nSpill);
+  }
+
+  // Underframe chassis & equipment boxes (strictly above wheel top 0.88m with clearance)
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(DIM.CAR_W - 0.1, 0.10, len - 0.3), darkMat);
+  chassis.position.set(0, DIM.CAR_FLOOR_Y - 0.05, 0);
+  chassis.castShadow = true;
+  carGroup.add(chassis);
+
+  // Underbelly battery/brake boxes between bogies (clear of bogie swing zone)
+  const boxGeo = new THREE.BoxGeometry(2.05, 0.42, 4.2);
+  const eqBox = new THREE.Mesh(boxGeo, darkMat);
+  eqBox.position.set(0, DIM.CAR_FLOOR_Y - 0.28, 0);
+  carGroup.add(eqBox);
+
+  // Main car body (floor y = 0.98 to eaves y = 3.53)
+  const body = new THREE.Mesh(new THREE.BoxGeometry(DIM.CAR_W, DIM.CAR_BODY_H, len), greenMat);
+  body.position.set(0, DIM.CAR_FLOOR_Y + DIM.CAR_BODY_H * 0.5, 0);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  carGroup.add(body);
+
+  // Double cream waist pinstripes + eaves stripe
+  const stripe1 = new THREE.Mesh(new THREE.BoxGeometry(DIM.CAR_W + 0.04, 0.11, len + 0.02), creamMat);
+  stripe1.position.set(0, DIM.CAR_FLOOR_Y + 0.96, 0);
+  const stripe2 = new THREE.Mesh(new THREE.BoxGeometry(DIM.CAR_W + 0.04, 0.055, len + 0.02), creamMat);
+  stripe2.position.set(0, DIM.CAR_FLOOR_Y + 1.12, 0);
+  const eavesStripe = new THREE.Mesh(new THREE.BoxGeometry(DIM.CAR_W + 0.04, 0.06, len + 0.02), creamMat);
+  eavesStripe.position.set(0, DIM.CAR_FLOOR_Y + DIM.CAR_BODY_H - 0.08, 0);
+  carGroup.add(stripe1, stripe2, eavesStripe);
+
+  // Curved arched roof (eaves 3.53 -> crest 3.78)
+  const rShape = new THREE.Shape();
+  rShape.moveTo(-hw - 0.02, 0);
+  rShape.quadraticCurveTo(0, DIM.ROOF_ARCH_H * 2.0, hw + 0.02, 0);
+  rShape.closePath();
+  const rGeo = new THREE.ExtrudeGeometry(rShape, { depth: len - 0.1, bevelEnabled: false, curveSegments: 16 });
+  rGeo.translate(0, DIM.CAR_FLOOR_Y + DIM.CAR_BODY_H, -(len - 0.1) * 0.5);
+  const roof = new THREE.Mesh(rGeo, roofMat);
+  roof.castShadow = true;
+  roof.receiveShadow = true;
+  carGroup.add(roof);
+
+  // Roof HVAC boxes (capped strictly at 3.98m)
+  for (const hz of [-len * 0.24, len * 0.22]) {
+    const hvac = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.22, 2.35), roofMat);
+    hvac.position.set(0, DIM.HVAC_MAX_Y - 0.11, hz);
+    hvac.castShadow = true;
+    carGroup.add(hvac);
+  }
+  // Roof cooling louver spine
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, len * 0.34), darkMat);
+  spine.position.set(0, DIM.CAR_FLOOR_Y + DIM.CAR_BODY_H + DIM.ROOF_ARCH_H + 0.05, 0);
+  carGroup.add(spine);
+
+  // 6 recessed panoramic windows per side
+  const winCount = 6;
+  const winStartZ = -len * 0.36;
+  const winSpan = len * 0.72;
+  const winW = (winSpan / winCount) * 0.74;
+  const winH = 0.96;
+  const winY = DIM.CAR_FLOOR_Y + 1.72;
+  const frameGeo = new THREE.BoxGeometry(0.08, winH + 0.1, winW + 0.12);
+  const glassGeo = new THREE.BoxGeometry(0.06, winH, winW);
+  for (const sx of [-1, 1]) {
+    for (let wi = 0; wi < winCount; wi++) {
+      const wz = winStartZ + ((wi + 0.5) / winCount) * winSpan;
+      const fr = new THREE.Mesh(frameGeo, winFrameMat);
+      fr.position.set(sx * (hw + 0.015), winY, wz);
+      const gl = new THREE.Mesh(glassGeo, winGlassMat);
+      gl.position.set(sx * (hw + 0.032), winY, wz);
+      carGroup.add(fr, gl);
+    }
+    // Exterior boarding handrails (max half-width ~1.52m <= 1.53m)
+    for (const dz of [-len * 0.46, len * 0.46]) {
+      const hr = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.35, 6), creamMat);
+      hr.position.set(sx * (hw + 0.065), DIM.CAR_FLOOR_Y + 0.88, dz);
+      carGroup.add(hr);
+    }
+  }
+
+  // Locomotive nose details, twin headlights, volumetric cones & SpotLights
+  if (spec.isLoco) {
+    const frontZ = len * 0.5;
+    // Slight proud nose fairing + cowcatcher skirt
+    const noseCap = new THREE.Mesh(new THREE.BoxGeometry(DIM.CAR_W - 0.12, 1.12, 0.36), greenMat);
+    noseCap.position.set(0, DIM.CAR_FLOOR_Y + 0.62, frontZ + 0.15);
+    carGroup.add(noseCap);
+
+    const plow = new THREE.Mesh(new THREE.BoxGeometry(DIM.CAR_W - 0.25, 0.48, 0.45), darkMat);
+    plow.position.set(0, 0.52, frontZ + 0.08);
+    plow.rotation.x = 0.28;
+    carGroup.add(plow);
+
+    // Front cab panoramic windshields
+    for (const wx of [-0.66, 0.66]) {
+      const ws = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.88, 0.08), winGlassMat);
+      ws.position.set(wx, DIM.CAR_FLOOR_Y + 1.80, frontZ + 0.03);
+      carGroup.add(ws);
+    }
+    // Front cream chevron accent
+    const frontBar = new THREE.Mesh(new THREE.BoxGeometry(DIM.CAR_W + 0.02, 0.14, 0.08), creamMat);
+    frontBar.position.set(0, DIM.CAR_FLOOR_Y + 0.96, frontZ + 0.32);
+    carGroup.add(frontBar);
+
+    // Twin warm-yellow headlights + volumetric additive cones (24m long, 6m wide at far end)
+    const bulbMat = new THREE.MeshBasicMaterial({ color: '#fff2c2' });
+    const coneMat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color('#fff2c2') }, uIntensity: { value: 0.22 } },
+      vertexShader: /* glsl */`
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormal = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform vec3 uColor;
+        uniform float uIntensity;
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        void main() {
+          float along = 1.0 - vUv.y; // 1 near bulb (-Y -> 0), 0 far end (+Y -> +Z)
+          float edge = pow(abs(dot(vNormal, vViewDir)), 1.6);
+          float alpha = pow(along, 1.9) * edge * uIntensity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+    // Build tapered cone beam pointing along +Z (narrow 0.22m apex at bulb, 6.0m wide at +24m)
+    const beamLen = 24.0;
+    const beamGeo = new THREE.CylinderGeometry(3.0, 0.22, beamLen, 16, 1, true);
+    beamGeo.rotateX(Math.PI * 0.5);
+    beamGeo.translate(0, 0, beamLen * 0.5);
+
+    for (const hx of [-0.72, 0.72]) {
+      const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.22, 0.22, 14), darkMat);
+      housing.rotation.x = Math.PI * 0.5;
+      housing.position.set(hx, 1.56, frontZ + 0.30);
+      carGroup.add(housing);
+
+      const bulb = new THREE.Mesh(new THREE.CircleGeometry(0.16, 14), bulbMat);
+      bulb.position.set(hx, 1.56, frontZ + 0.42);
+      carGroup.add(bulb);
+
+      const cone = new THREE.Mesh(beamGeo, coneMat);
+      cone.position.set(hx, 1.56, frontZ + 0.40);
+      carGroup.add(cone);
+
+      const spot = new THREE.SpotLight('#fff0be', 14.0, 72.0, Math.PI * 0.16, 0.65, 1.4);
+      spot.position.set(hx, 1.65, frontZ + 0.45);
+      spot.target.position.set(hx * 0.6, 0.2, frontZ + 28.0);
+      carGroup.add(spot, spot.target);
+      trainParts.headSpotLights.push(spot);
+    }
+    trainParts.headCones.push(coneMat.uniforms);
+
+    // Center upper headlight
+    const topBulb = new THREE.Mesh(new THREE.CircleGeometry(0.13, 12), bulbMat);
+    topBulb.position.set(0, 3.32, frontZ + 0.04);
+    carGroup.add(topBulb);
+
+    // Front ALPEN EXPRESS brass/enamel nameplate & rubber buffers
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.26, 0.06), plateMat);
+    plate.position.set(0, DIM.CAR_FLOOR_Y + 0.44, frontZ + 0.35);
+    carGroup.add(plate);
+    for (const bx of [-0.90, 0.90]) {
+      const buf = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.32, 10), darkMat);
+      buf.rotation.x = Math.PI * 0.5;
+      buf.position.set(bx, DIM.CAR_FLOOR_Y - 0.02, frontZ + 0.42);
+      carGroup.add(buf);
+    }
+
+    // Folded alpine pantograph silhouette mounted on rear locomotive roof
+    const pBase = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.10, 1.4), darkMat);
+    pBase.position.set(0, DIM.HVAC_MAX_Y - 0.16, -len * 0.34);
+    carGroup.add(pBase);
+    for (const px of [-0.36, 0.36]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 1.25), darkMat);
+      arm.position.set(px, DIM.HVAC_MAX_Y - 0.02, -len * 0.34);
+      arm.rotation.x = -0.18;
+      carGroup.add(arm);
+    }
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.04, 0.14), creamMat);
+    shoe.position.set(0, DIM.HVAC_MAX_Y + 0.04, -len * 0.34);
+    carGroup.add(shoe);
+  }
+
+  // Rear red marker lamps on tail car
+  if (index === CAR_SPECS.length - 1) {
+    const tailMat = new THREE.MeshBasicMaterial({ color: '#ff3a30' });
+    for (const tx of [-0.88, 0.88]) {
+      const tLamp = new THREE.Mesh(new THREE.CircleGeometry(0.11, 10), tailMat);
+      tLamp.rotation.y = Math.PI;
+      tLamp.position.set(tx, 1.62, -len * 0.5 - 0.03);
+      carGroup.add(tLamp);
+    }
+  }
+
+  scene.add(carGroup);
+
+  // Separate bogie meshes that align precisely to the track curve!
+  const wheelMat = new THREE.MeshStandardMaterial({ color: '#7e868c', metalness: 0.82, roughness: 0.34 });
+  const frontBogie = createBogieMesh(darkMat, wheelMat);
+  const rearBogie = createBogieMesh(darkMat, wheelMat);
+  scene.add(frontBogie, rearBogie);
+
+  return { group: carGroup, frontBogie, rearBogie, spec };
+}
+
+function buildTrain() {
+  for (let i = 0; i < CAR_SPECS.length; i++) {
+    trainParts.cars.push(createTrainCar(CAR_SPECS[i], i));
+  }
+  // Accordion rubber gangways connecting consecutive car ends (1.80m W x 2.40m H x 1.18m L)
+  const gwMat = new THREE.MeshStandardMaterial({ color: '#1b1e21', roughness: 0.90, metalness: 0.05 });
+  const gwGeo = new THREE.BoxGeometry(1.80, 2.40, DIM.COUPLER_GAP + 0.18);
+  for (let i = 0; i < CAR_SPECS.length - 1; i++) {
+    const gw = new THREE.Mesh(gwGeo, gwMat);
+    gw.castShadow = true;
+    scene.add(gw);
+    trainParts.gangways.push(gw);
+  }
+}
+buildTrain();
+
+// Update train with strict 2-bogie chord alignment (ZERO derailment on curves!)
+function updateTrain(headDist) {
+  for (let i = 0; i < trainParts.cars.length; i++) {
+    const car = trainParts.cars[i];
+    const centerDist = headDist - car.spec.centerBack;
+    const fDist = centerDist + car.spec.bogieOff;
+    const bDist = centerDist - car.spec.bogieOff;
+
+    getTrackFrame(fDist, _frFront);
+    getTrackFrame(bDist, _frBack);
+
+    // Body center & chord forward vector
+    _v1.addVectors(_frFront.pos, _frBack.pos).multiplyScalar(0.5);
+    _vF.subVectors(_frFront.pos, _frBack.pos).normalize();
+    _vR.crossVectors(UP_VEC, _vF).normalize(); // +X right for +Z forward local car coordinates!
+    _vU.crossVectors(_vF, _vR).normalize();
+
+    _mat4.makeBasis(_vR, _vU, _vF);
+    _mat4.setPosition(_v1);
+    car.group.matrixAutoUpdate = false;
+    car.group.matrix.copy(_mat4);
+    car.group.matrixWorldNeedsUpdate = true;
+
+    // Position front bogie independently tangent to rail
+    _vR.crossVectors(UP_VEC, _frFront.T).normalize();
+    _vU.crossVectors(_frFront.T, _vR).normalize();
+    _mat4.makeBasis(_vR, _vU, _frFront.T);
+    _mat4.setPosition(_frFront.pos);
+    car.frontBogie.matrixAutoUpdate = false;
+    car.frontBogie.matrix.copy(_mat4);
+    car.frontBogie.matrixWorldNeedsUpdate = true;
+
+    // Position rear bogie independently tangent to rail
+    _vR.crossVectors(UP_VEC, _frBack.T).normalize();
+    _vU.crossVectors(_frBack.T, _vR).normalize();
+    _mat4.makeBasis(_vR, _vU, _frBack.T);
+    _mat4.setPosition(_frBack.pos);
+    car.rearBogie.matrixAutoUpdate = false;
+    car.rearBogie.matrix.copy(_mat4);
+    car.rearBogie.matrixWorldNeedsUpdate = true;
+  }
+
+  // Accordion gangways spanning exact gap between car ends
+  for (let i = 0; i < trainParts.gangways.length; i++) {
+    const cA = CAR_SPECS[i];
+    const cB = CAR_SPECS[i + 1];
+    const sA = headDist - cA.centerBack - cA.len * 0.5;
+    const sB = headDist - cB.centerBack + cB.len * 0.5;
+    getTrackFrame((sA + sB) * 0.5, _frCam);
+    _v1.set(_frCam.pos.x, WORLD.TRACK_Y + DIM.CAR_FLOOR_Y + 1.24, _frCam.pos.z);
+    _vR.crossVectors(UP_VEC, _frCam.T).normalize();
+    _vU.crossVectors(_frCam.T, _vR).normalize();
+    _mat4.makeBasis(_vR, _vU, _frCam.T);
+    _mat4.setPosition(_v1);
+    const gw = trainParts.gangways[i];
+    gw.matrixAutoUpdate = false;
+    gw.matrix.copy(_mat4);
+    gw.matrixWorldNeedsUpdate = true;
+  }
+
+  // Spin axles faithfully according to traveled distance
+  const wheelAngle = headDist / DIM.WHEEL_R;
+  for (let i = 0; i < trainParts.wheelMeshes.length; i++) {
+    trainParts.wheelMeshes[i].rotation.x = wheelAngle;
+  }
+}
+
+// ============================================================================
+// 6. PROCEDURAL GLSL SKY DOME, LIGHTING, ATMOSPHERE & 180s CAMERA TIMELINE
+// ============================================================================
+
+const skyUniforms = {
+  uTime: { value: 0.0 },
+  uSunDir: { value: SUN_VEC.clone() },
+  uFogColor: { value: new THREE.Color('#6a828b') },
+  uDim: { value: 1.0 },
+  uSunset: { value: 0.0 },
+  uTwilight: { value: 0.0 },
+};
+const skyGeo = new THREE.SphereGeometry(1800, 32, 20);
+const skyMat = new THREE.ShaderMaterial({
+  uniforms: skyUniforms,
+  vertexShader: /* glsl */`
+    varying vec3 vDir;
+    void main() {
+      vDir = normalize(position);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */`
+    uniform float uTime;
+    uniform vec3 uSunDir;
+    uniform vec3 uFogColor;
+    uniform float uDim;
+    uniform float uSunset;
+    uniform float uTwilight;
+    varying vec3 vDir;
+
+    vec3 srgbToLin(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+
+    float hash(vec2 p) {
+      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+    }
+    float noise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+        f.y
+      );
+    }
+    float fbm(vec2 p) {
+      float v = 0.0, a = 0.5;
+      for (int i = 0; i < 4; i++) {
+        v += noise(p) * a;
+        p *= 2.04;
+        a *= 0.5;
+      }
+      return v;
+    }
+
+    void main() {
+      vec3 d = normalize(vDir);
+      float h = clamp(d.y, 0.0, 1.0);
+
+      // Linear-space sky palette synced directly to scene.fog.color (uFogColor) at the horizon
+      vec3 dayZen = srgbToLin(vec3(0.243, 0.373, 0.486));
+      vec3 sunGlowDay = srgbToLin(vec3(0.949, 0.796, 0.588));
+
+      vec3 setZen = srgbToLin(vec3(0.205, 0.245, 0.410));
+      vec3 setHor = srgbToLin(vec3(0.840, 0.520, 0.365));
+      vec3 sunGlowSet = srgbToLin(vec3(1.00, 0.64, 0.32));
+
+      vec3 twiZen = srgbToLin(vec3(0.042, 0.068, 0.165));
+
+      vec3 zenith = mix(mix(dayZen, setZen, uSunset), twiZen, uTwilight);
+      vec3 horizon = mix(uFogColor, setHor, uSunset * (1.0 - uTwilight) * 0.65);
+      vec3 sunGlowCol = mix(sunGlowDay, sunGlowSet, uSunset) * (1.0 - 0.78 * uTwilight);
+
+      vec3 col = mix(horizon, zenith, pow(h, 0.58));
+
+      // Warm champagne/amber sun halo + crisp solar disc along WORLD.SUN_DIR
+      float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
+      col += sunGlowCol * (pow(sunDot, 7.0) * 0.45 + pow(sunDot, 64.0) * 0.72);
+      col += srgbToLin(vec3(1.0, 0.90, 0.72)) * smoothstep(0.9985, 0.9996, sunDot) * 2.4 * (1.0 - uTwilight);
+
+      // High drifting translucent cirrus clouds
+      if (d.y > 0.03) {
+        vec2 cUv = d.xz / (d.y + 0.16) * 1.15 + vec2(uTime * 0.0045, uTime * 0.0022);
+        float c = fbm(cUv * 1.8) * fbm(cUv * 0.9 + vec2(4.2, -1.7));
+        float cloudAlpha = smoothstep(0.24, 0.62, c) * smoothstep(0.03, 0.22, d.y) * 0.44 * (1.0 - 0.55 * uTwilight);
+        vec3 cloudCol = mix(srgbToLin(vec3(0.84, 0.88, 0.91)), sunGlowCol, pow(sunDot, 4.0) * 0.65);
+        cloudCol = mix(cloudCol, srgbToLin(vec3(0.95, 0.62, 0.46)), uSunset * 0.55 * (1.0 - uTwilight));
+        col = mix(col, cloudCol, cloudAlpha);
+      }
+
+      // Procedural twinkling stars & alpine moon during twilight finale
+      if (uTwilight > 0.05 && d.y > 0.04) {
+        vec2 starGrid = floor(d.xz / (d.y + 0.35) * 220.0);
+        float sh = hash(starGrid);
+        if (sh > 0.9945) {
+          float twinkle = 0.62 + 0.38 * sin(uTime * (2.5 + fract(sh * 91.7) * 3.5) + sh * 62.0);
+          float sMask = smoothstep(0.04, 0.32, d.y) * uTwilight;
+          col += vec3(0.90, 0.94, 1.0) * twinkle * sMask * 1.15;
+        }
+        vec3 moonDir = normalize(vec3(-0.34, 0.28, -0.89));
+        float mDot = dot(d, moonDir);
+        float moonHalo = pow(max(mDot, 0.0), 42.0) * 0.36;
+        float moonDisc = smoothstep(0.9988, 0.9993, mDot) * 1.5;
+        col += vec3(0.84, 0.90, 1.0) * (moonHalo + moonDisc) * uTwilight;
+      }
+
+      col *= uDim;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+  side: THREE.BackSide,
+  depthWrite: false,
+});
+const skyDome = new THREE.Mesh(skyGeo, skyMat);
+scene.add(skyDome);
+
+// Lighting: Golden morning sun (dynamic train-following shadow frustum) + cool sky hemisphere
+const sunLight = new THREE.DirectionalLight('#ffdfa8', 2.75);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 20;
+sunLight.shadow.camera.far = 650;
+sunLight.shadow.bias = -0.0005;
+sunLight.shadow.normalBias = 0.04;
+scene.add(sunLight, sunLight.target);
+
+const hemiLight = new THREE.HemisphereLight('#8db0c8', '#3c4e3e', 1.42);
+scene.add(hemiLight);
+
+// Soft cool sky bounce fill from south-east so shadowed train sides and pines stay lush and detailed
+const fillLight = new THREE.DirectionalLight('#9ab8cc', 0.58);
+fillLight.position.set(120, 140, 240);
+scene.add(fillLight);
+
+// Atmosphere preset keyframes per zone
+const FOG_Z1 = new THREE.Color('#6a828b');
+const FOG_Z2 = new THREE.Color('#8ca0a4');
+const FOG_Z3 = new THREE.Color('#141a1e');
+const FOG_Z4 = new THREE.Color('#8fa8b2');
+const FOG_Z5 = new THREE.Color('#c89a78'); // golden-hour alpine dusk
+const FOG_Z6 = new THREE.Color('#232946'); // indigo-violet twilight
+
+function updateAtmosphere(t) {
+  let fogD = 0.0074, exp = 1.08, sunMul = 1.0, winEmis = 0.52, coneInt = 0.24;
+  let tunnelDark = 0.0, sunset = 0.0, twilight = 0.0;
+  let villageGlow = 0.0;
+  if (t < 26.0) {
+    _fogCol.copy(FOG_Z1);
+    const b = smoothstep(20.0, 26.0, t);
+    _fogCol.lerp(FOG_Z2, b);
+    fogD = lerp(0.0074, 0.0030, b);
+    exp = lerp(1.08, 1.10, b);
+    coneInt = lerp(0.28, 0.16, b);
+  } else if (t < 51.75) {
+    _fogCol.copy(FOG_Z2);
+    fogD = 0.0030;
+    exp = 1.10;
+    sunMul = 1.0;
+    winEmis = 0.52;
+    coneInt = 0.16;
+  } else if (t < 69.0) {
+    const enter = smoothstep(51.75, 52.15, t);
+    const exit = smoothstep(67.2, 69.0, t);
+    tunnelDark = enter * (1.0 - exit);
+    _fogColA.copy(FOG_Z2).lerp(FOG_Z4, exit);
+    _fogCol.copy(_fogColA).lerp(FOG_Z3, tunnelDark);
+    fogD = lerp(lerp(0.0030, 0.00118, exit), 0.0050, tunnelDark);
+    exp = lerp(lerp(1.10, 1.12, exit), 1.06, tunnelDark);
+    sunMul = lerp(1.0, 0.22, tunnelDark);
+    winEmis = lerp(0.52, 1.62, tunnelDark);
+    coneInt = lerp(0.14, 0.44, tunnelDark);
+  } else if (t < 118.0) {
+    const finale = smoothstep(98.0, 118.0, t);
+    _fogCol.copy(FOG_Z4);
+    fogD = lerp(0.00118, 0.00108, finale);
+    exp = lerp(1.12, 1.15, finale);
+    sunMul = 1.0;
+    winEmis = 0.56;
+    coneInt = 0.14;
+  } else if (t < 152.0) {
+    // Zone 5: Golden-hour sunset warming up the waterfall & Alpenhof station
+    sunset = smoothstep(118.0, 140.0, t);
+    twilight = smoothstep(144.0, 152.0, t) * 0.28;
+    _fogColA.copy(FOG_Z4).lerp(FOG_Z5, sunset);
+    _fogCol.copy(_fogColA).lerp(FOG_Z6, twilight);
+    fogD = lerp(0.00112, 0.00185, sunset);
+    exp = lerp(1.15, 1.08, sunset);
+    sunMul = lerp(1.0, 0.58, sunset) * (1.0 - twilight * 0.45);
+    winEmis = lerp(0.56, 1.48, sunset);
+    coneInt = lerp(0.14, 0.34, sunset);
+    villageGlow = smoothstep(122.0, 138.0, t);
+  } else {
+    // Zone 6: Deep indigo-violet starlit twilight finale!
+    sunset = 1.0 - smoothstep(152.0, 166.0, t) * 0.65;
+    twilight = lerp(0.28, 1.0, smoothstep(152.0, 168.0, t));
+    _fogCol.copy(FOG_Z5).lerp(FOG_Z6, twilight);
+    fogD = lerp(0.00185, 0.00225, twilight);
+    exp = lerp(1.08, 1.04, twilight);
+    sunMul = lerp(0.48, 0.22, twilight);
+    winEmis = lerp(1.48, 1.95, twilight);
+    coneInt = lerp(0.34, 0.48, twilight);
+    villageGlow = 1.0;
+  }
+
+  scene.fog.color.copy(_fogCol);
+  scene.fog.density = fogD;
+  scene.background.copy(_fogCol);
+  renderer.toneMappingExposure = exp;
+  sunLight.intensity = 2.75 * sunMul;
+  sunLight.color.set('#ffdfa8').lerp(_color.set('#ffab6b'), sunset * (1.0 - twilight * 0.7));
+  hemiLight.intensity = 1.42 * lerp(sunMul, 0.82, twilight);
+  fillLight.intensity = 0.58 * lerp(sunMul, 0.65, twilight);
+  skyUniforms.uFogColor.value.copy(_fogCol);
+  skyUniforms.uDim.value = lerp(1.0, 0.96, 1.0 - sunMul);
+  skyUniforms.uSunset.value = sunset;
+  skyUniforms.uTwilight.value = twilight;
+
+  // Dynamically tint waterfall, chimney smoke & mist cards with sunset/twilight ambient color
+  _color.set('#e8f7fb').lerp(_fogColA.set('#f5cdb0'), sunset * 0.58 * (1.0 - twilight));
+  _color.lerp(_fogColA.set('#627496'), twilight * 0.78);
+  if (zone5FX.wfMat) zone5FX.wfMat.color.copy(_color);
+  if (zone5FX.smokeMat) zone5FX.smokeMat.color.copy(_color);
+  for (let i = 0; i < mistSprites.length; i++) {
+    mistSprites[i].mat.color.copy(_color);
+  }
+
+  for (let i = 0; i < zone5FX.villageGlowMats.length; i++) {
+    zone5FX.villageGlowMats[i].emissiveIntensity = lerp(0.40, 2.25, villageGlow);
+  }
+  for (let i = 0; i < zone5FX.villageLampLights.length; i++) {
+    zone5FX.villageLampLights[i].intensity = lerp(3.0, 28.0, villageGlow);
+  }
+
+  for (let i = 0; i < trainParts.windowMats.length; i++) {
+    trainParts.windowMats[i].emissiveIntensity = winEmis;
+  }
+  if (trainParts.spillLights) {
+    for (let i = 0; i < trainParts.spillLights.length; i++) {
+      trainParts.spillLights[i].intensity = 22.0 * tunnelDark;
+    }
+  }
+  if (trainParts.northSpillLights) {
+    for (let i = 0; i < trainParts.northSpillLights.length; i++) {
+      trainParts.northSpillLights[i].intensity = 9.0 * tunnelDark;
+    }
+  }
+  for (let i = 0; i < trainParts.headCones.length; i++) {
+    trainParts.headCones[i].uIntensity.value = coneInt;
+  }
+  for (let i = 0; i < trainParts.headSpotLights.length; i++) {
+    trainParts.headSpotLights[i].intensity = lerp(8.0, 38.0, tunnelDark);
+  }
+  if (window.__tunnelExitGlow && window.__tunnelExitGlowMat) {
+    const fadeIn = smoothstep(51.5, 52.0, t);
+    const fadeOut = 1.0 - smoothstep(63.0, 68.4, t);
+    const alpha = 0.72 * fadeIn * fadeOut;
+    window.__tunnelExitGlowMat.uniforms.uAlpha.value = alpha;
+    window.__tunnelExitGlow.visible = (alpha > 0.01 && t < 69.0);
+  }
+  if (lakeMaterial) {
+    lakeMaterial.uniforms.uFogColor.value.copy(_fogCol);
+    lakeMaterial.uniforms.uFogDensity.value = fogD;
+  }
+}
+
+// Precompute Shot 1 fixed camera frame
+getTrackFrame(166.0, _frShot1);
+const SHOT1_CAM_POS = new THREE.Vector3(
+  _frShot1.pos.x + _frShot1.R.x * 4.4 + _frShot1.U.x * 1.9,
+  _frShot1.pos.y + _frShot1.R.y * 4.4 + _frShot1.U.y * 1.9,
+  _frShot1.pos.z + _frShot1.R.z * 4.4 + _frShot1.U.z * 1.9
+);
+
+// 16-shot deterministic 180s camera choreography
+function updateCamera(t, headDist) {
+  let fov = 46;
+  let breathAmp = 0.03;
+
+  // Train reference positions
+  getTrackFrame(headDist, _frHead);
+  getTrackFrame(headDist - 9.3, _frLook); // loco center
+  getTrackFrame(headDist - 28.0, _frCam); // full train center
+  _trainCenter.copy(_frCam.pos);
+
+  if (t < 14.0) {
+    // Shot 1 (00:00-00:14): Misty forest oncoming low angle
+    _camPos.copy(SHOT1_CAM_POS);
+    _camLook.set(_frLook.pos.x, _frLook.pos.y + 1.6, _frLook.pos.z);
+    fov = 48;
+    breathAmp = 0.035;
+  } else if (t < 26.0) {
+    // Shot 2 (00:14-00:26): High aerial chase over wildflower meadow
+    getTrackFrame(headDist - 40.0, _frCam);
+    _camPos.set(
+      _frCam.pos.x + _frCam.R.x * 19.0 + _frCam.U.x * 23.0,
+      _frCam.pos.y + _frCam.R.y * 19.0 + _frCam.U.y * 23.0,
+      _frCam.pos.z + _frCam.R.z * 19.0 + _frCam.U.z * 23.0
+    );
+    getTrackFrame(headDist + 24.0, _frLook);
+    _camLook.set(_frLook.pos.x, _frLook.pos.y + 1.5, _frLook.pos.z);
+    fov = 45;
+    breathAmp = 0.14;
+  } else if (t < 36.0) {
+    // Shot 3 (00:26-00:36): Flank glide approaching west steel viaduct abutment
+    const u = easeInOutCubic((t - 26.0) / 10.0);
+    _camPos.set(lerp(-168.0, -108.0, u), lerp(44.0, 34.0, u), lerp(52.0, 74.0, u));
+    _camLook.set(_trainCenter.x + 12.0, WORLD.TRACK_Y + 0.5, _trainCenter.z);
+    fov = 44;
+    breathAmp = 0.12;
+  } else if (t < 46.0) {
+    // Shot 4 (00:36-00:46): Wide backlit canyon viaduct silhouette
+    const u = clamp((t - 36.0) / 10.0, 0, 1);
+    _camPos.set(lerp(-50.0, -24.0, u), lerp(9.0, 17.5, u), lerp(148.0, 128.0, u));
+    getTrackFrame(headDist - 22.0, _frLook);
+    _camLook.set(_frLook.pos.x, _frLook.pos.y - 4.0, _frLook.pos.z);
+    fov = 42;
+    breathAmp = 0.18;
+  } else if (t < 52.0) {
+    // Shot 5 (00:46-00:52): Seamless push-in & lift framing west stone portal
+    const u = easeInOutCubic((t - 46.0) / 6.0);
+    _camPos.set(lerp(-24.0, 10.0, u), lerp(17.5, 29.5, u), lerp(128.0, 42.0, u));
+    _camLookA.set(_trainCenter.x, WORLD.TRACK_Y - 2.0, _trainCenter.z);
+    _camLookB.set(32.0, WORLD.TRACK_Y + 2.8, 0.0);
+    _camLook.lerpVectors(_camLookA, _camLookB, u);
+    fov = lerp(42, 46, u);
+    breathAmp = 0.10;
+  } else if (t < 61.0) {
+    // Shot 6 (00:52-01:01): Dark tunnel side-tracking (safe corridor z = +2.90)
+    const camX = clamp(_frHead.pos.x - 19.0, 38.0, 212.0);
+    _camPos.set(camX, 26.2, 2.90);
+    _camLook.set(camX + 85.0, 25.8, 1.15);
+    fov = 52;
+    breathAmp = 0.03;
+  } else if (t < 69.0) {
+    // Shot 7 (01:01-01:09): Closer forward arch-rib sprint (safe corridor z = +2.98)
+    const camX = clamp(_frHead.pos.x - 13.5, 44.0, 212.0);
+    _camPos.set(camX, 25.7, 2.98);
+    _camLook.set(camX + 95.0, 25.9, 0.85);
+    fov = 54;
+    breathAmp = 0.025;
+  } else if (t < 78.0) {
+    // Shot 8 (01:09-01:18): East stone portal front-oblique breakout & pan
+    const u = easeInOutCubic((t - 69.0) / 9.0);
+    _camPos.set(
+      lerp(SHOT5A_CAM[0], 212.0, u),
+      lerp(SHOT5A_CAM[1], 36.0, u),
+      lerp(SHOT5A_CAM[2], -112.0, u)
+    );
+    _camLookA.set(SHOT5A_LOOK[0], SHOT5A_LOOK[1], SHOT5A_LOOK[2]);
+    _camLookB.set(_trainCenter.x, _trainCenter.y + 1.0, _trainCenter.z);
+    _camLook.lerpVectors(_camLookA, _camLookB, easeInOutCubic(clamp((t - 71.0) / 5.5, 0, 1)));
+    fov = 46;
+    breathAmp = 0.14;
+  } else if (t < 92.0) {
+    // Shot 9 (01:18-01:32): Seamless low skim across mirror-calm lake surface
+    const u = easeInOutCubic((t - 78.0) / 14.0);
+    _camPos.set(lerp(212.0, 202.0, u), lerp(36.0, 26.5, u), lerp(-112.0, -218.0, u));
+    _camLook.set(_trainCenter.x, _trainCenter.y + 0.6, _trainCenter.z);
+    fov = lerp(46, 44, u);
+    breathAmp = 0.12;
+  } else if (t < 106.0) {
+    // Shot 10 (01:32-01:46): Seamless sweeping aerial arc across lake basin
+    const u = easeInOutCubic((t - 92.0) / 14.0);
+    _camPos.set(lerp(202.0, 178.0, u), lerp(26.5, 52.0, u), lerp(-218.0, -142.0, u));
+    _camLookA.set(_trainCenter.x, _trainCenter.y + 0.6, _trainCenter.z);
+    _camLookB.set(210.0, 26.0, -400.0);
+    _camLook.lerpVectors(_camLookA, _camLookB, easeInOutCubic(clamp((t - 98.0) / 8.0, 0, 1)));
+    fov = 44;
+    breathAmp = 0.18;
+  } else if (t < 118.0) {
+    // Shot 11 (01:46-01:58): Grand pullback over golden sun column & snow peaks
+    const u = easeInOutCubic((t - 106.0) / 12.0);
+    _camPos.set(lerp(178.0, 165.0, u), lerp(52.0, 72.0, u), lerp(-142.0, -105.0, u));
+    _camLookA.set(210.0, 26.0, -400.0);
+    _camLookB.set(195.0, 28.0, -440.0);
+    _camLook.lerpVectors(_camLookA, _camLookB, u);
+    fov = 44;
+    breathAmp = 0.20;
+  } else if (t < 134.0) {
+    // Shot 12 (01:58-02:14): Golden-hour sweep past twin-tier glacial waterfall
+    const u = easeInOutCubic((t - 118.0) / 16.0);
+    _camPos.set(
+      lerp(WATERFALL_POS.x + 56.0, WATERFALL_POS.x - 10.0, u),
+      lerp(36.0, 42.0, u),
+      lerp(WATERFALL_POS.z + 52.0, WATERFALL_POS.z + 44.0, u)
+    );
+    _camLookA.set(WATERFALL_POS.x + 12.0, WORLD.TRACK_Y + 14.0, WATERFALL_POS.z - 22.0);
+    _camLookB.set(_trainCenter.x, WORLD.TRACK_Y + 4.0, _trainCenter.z);
+    _camLook.lerpVectors(_camLookA, _camLookB, easeInOutCubic(clamp((t - 122.0) / 10.0, 0, 1)));
+    fov = 46;
+    breathAmp = 0.14;
+  } else if (t < 152.0) {
+    // Shot 13 (02:14-02:32): Warm dusk glide past Alpenhof Timber Station
+    const u = easeInOutCubic((t - 134.0) / 18.0);
+    const sx = lerp(-24.0, 22.0, u);
+    _camPos.set(
+      STATION_POS.x - STATION_R.x * 24.0 + STATION_T.x * sx,
+      WORLD.TRACK_Y + lerp(8.5, 13.0, u),
+      STATION_POS.z - STATION_R.z * 24.0 + STATION_T.z * sx
+    );
+    _camLook.set(
+      STATION_POS.x + STATION_R.x * 4.5 + STATION_T.x * lerp(-4.0, 4.0, u),
+      WORLD.TRACK_Y + 3.0,
+      STATION_POS.z + STATION_R.z * 4.5 + STATION_T.z * lerp(-4.0, 4.0, u)
+    );
+    fov = 48;
+    breathAmp = 0.08;
+  } else if (t < 164.0) {
+    // Shot 14 (02:32-02:44): High seamless crane pullback above glowing village (guaranteed above terrain!)
+    const u = easeInOutCubic((t - 152.0) / 12.0);
+    _camPos.set(
+      lerp(STATION_POS.x - STATION_R.x * 24.0 + STATION_T.x * 22.0, STATION_POS.x - STATION_R.x * 58.0 + STATION_T.x * 38.0, u),
+      lerp(WORLD.TRACK_Y + 13.0, WORLD.TRACK_Y + 46.0, u),
+      lerp(STATION_POS.z - STATION_R.z * 24.0 + STATION_T.z * 22.0, STATION_POS.z - STATION_R.z * 58.0 + STATION_T.z * 38.0, u)
+    );
+    _camLookA.set(STATION_POS.x + STATION_R.x * 4.5, WORLD.TRACK_Y + 3.0, STATION_POS.z + STATION_R.z * 4.5);
+    _camLookB.set(_trainCenter.x, WORLD.TRACK_Y + 2.0, _trainCenter.z);
+    _camLook.lerpVectors(_camLookA, _camLookB, easeInOutCubic(u));
+    fov = 46;
+    breathAmp = 0.14;
+  } else if (t < 173.0) {
+    // Shot 15 (02:44-02:53): Track-relative elevated twilight chase through starlit pines (zero ground clipping!)
+    getTrackFrame(headDist - 36.0, _frCam);
+    _camPos.set(
+      _frCam.pos.x - _frCam.R.x * 26.0,
+      WORLD.TRACK_Y + 24.0,
+      _frCam.pos.z - _frCam.R.z * 26.0
+    );
+    _camLook.set(_trainCenter.x, WORLD.TRACK_Y + 2.0, _trainCenter.z);
+    fov = 46;
+    breathAmp = 0.10;
+  } else {
+    // Shot 16 (02:53-03:00): Grand starlit finale over twilight valley, village & snow peaks
+    const u = easeInOutCubic((t - 173.0) / 7.0);
+    _camPos.set(lerp(-395.0, -320.0, u), lerp(34.0, 86.0, u), lerp(-215.0, -145.0, u));
+    _camLookA.set(_trainCenter.x, WORLD.TRACK_Y + 2.0, _trainCenter.z);
+    _camLookB.set(-190.0, WORLD.TRACK_Y + 18.0, -520.0);
+    _camLook.lerpVectors(_camLookA, _camLookB, u);
+    fov = lerp(46, 44, u);
+    breathAmp = 0.22;
+  }
+
+  // Guarantee Zone 5 & 6 cameras stay cleanly above alpine hillsides
+  if (t >= 118.0) {
+    const minCamY = sampleTerrainHeight(_camPos.x, _camPos.z) + 8.0;
+    if (_camPos.y < minCamY) _camPos.y = minCamY;
+  }
+
+  // Subtle low-frequency breathing drift
+  const bx = Math.sin(t * 0.72) * breathAmp;
+  const by = Math.cos(t * 0.94 + 1.1) * breathAmp * 0.65;
+  const bz = Math.sin(t * 0.53 + 2.4) * breathAmp * 0.5;
+  camera.position.set(_camPos.x + bx, _camPos.y + by, _camPos.z + bz);
+  camera.lookAt(_camLook.x + bx * 0.3, _camLook.y + by * 0.3, _camLook.z);
+  if (Math.abs(camera.fov - fov) > 0.01) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+
+  // Dynamic shadow camera follows current train center with adaptive frustum
+  const frustumR = (t >= 36.0 && t < 48.0) || (t >= 92.0 && t < 134.0) || t >= 152.0 ? 190.0 : 65.0;
+  if (sunLight.shadow.camera.right !== frustumR) {
+    sunLight.shadow.camera.left = -frustumR;
+    sunLight.shadow.camera.right = frustumR;
+    sunLight.shadow.camera.top = frustumR;
+    sunLight.shadow.camera.bottom = -frustumR;
+    sunLight.shadow.camera.updateProjectionMatrix();
+  }
+  // Texel-snap shadow camera target to suppress shadow edge shimmering
+  const texelSize = (frustumR * 2.0) / 2048.0;
+  _shadowTarget.set(
+    Math.round(_trainCenter.x / texelSize) * texelSize,
+    Math.round(_trainCenter.y / texelSize) * texelSize,
+    Math.round(_trainCenter.z / texelSize) * texelSize
+  );
+  sunLight.target.position.copy(_shadowTarget);
+  sunLight.position.copy(_shadowTarget).addScaledVector(SUN_VEC, 280.0);
+}
+
+// ============================================================================
+// OPTIONAL WEB AUDIO PROCEDURAL SOUNDSCAPE (Click to unlock)
+// ============================================================================
+const audio = {
+  ctx: null,
+  master: null,
+  windGain: null,
+  clackFilter: null,
+  enabled: false,
+  lastJoint: -1,
+};
+
+function initAudio() {
+  if (audio.ctx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  const ctx = new AC();
+  const master = ctx.createGain();
+  master.gain.value = 0.0;
+  master.connect(ctx.destination);
+
+  // Looping filtered pink-ish wind noise
+  const bufSize = ctx.sampleRate * 3;
+  const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  let lastOut = 0;
+  for (let i = 0; i < bufSize; i++) {
+    const white = Math.random() * 2 - 1;
+    data[i] = (lastOut + 0.02 * white) / 1.02;
+    lastOut = data[i];
+    data[i] *= 2.8;
+  }
+  const windSrc = ctx.createBufferSource();
+  windSrc.buffer = buf;
+  windSrc.loop = true;
+  const windFilter = ctx.createBiquadFilter();
+  windFilter.type = 'bandpass';
+  windFilter.frequency.value = 340;
+  windFilter.Q.value = 0.7;
+  const windGain = ctx.createGain();
+  windGain.gain.value = 0.22;
+  windSrc.connect(windFilter).connect(windGain).connect(master);
+  windSrc.start();
+
+  // Clack filter bus
+  const clackFilter = ctx.createBiquadFilter();
+  clackFilter.type = 'lowpass';
+  clackFilter.frequency.value = 1600;
+  clackFilter.connect(master);
+
+  audio.ctx = ctx;
+  audio.master = master;
+  audio.windGain = windGain;
+  audio.clackFilter = clackFilter;
+  audio.enabled = true;
+}
+
+function triggerRailClack(isTunnel) {
+  if (!audio.ctx || !audio.enabled) return;
+  const now = audio.ctx.currentTime;
+  const hit = (delay, amp) => {
+    const osc = audio.ctx.createOscillator();
+    const g = audio.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isTunnel ? 95 : 135, now + delay);
+    osc.frequency.exponentialRampToValueAtTime(38, now + delay + 0.055);
+    g.gain.setValueAtTime(amp, now + delay);
+    g.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.065);
+    osc.connect(g).connect(audio.clackFilter);
+    osc.start(now + delay);
+    osc.stop(now + delay + 0.075);
+  };
+  // Classic da-dum rail joint beat
+  hit(0.0, isTunnel ? 0.14 : 0.08);
+  hit(0.11, isTunnel ? 0.11 : 0.06);
+}
+
+function updateAudio(t, headDist, isPaused) {
+  if (!audio.ctx) return;
+  const targetGain = (!isPaused && audio.enabled) ? 0.5 : 0.0;
+  audio.master.gain.setTargetAtTime(targetGain, audio.ctx.currentTime, 0.12);
+  if (isPaused || !audio.enabled) return;
+
+  const inTunnel = t >= 52.0 && t <= 69.0;
+  audio.clackFilter.frequency.setTargetAtTime(inTunnel ? 620 : 1850, audio.ctx.currentTime, 0.15);
+  audio.windGain.gain.setTargetAtTime(inTunnel ? 0.09 : 0.24, audio.ctx.currentTime, 0.2);
+
+  const joint = Math.floor(headDist / 12.5);
+  if (joint !== audio.lastJoint) {
+    audio.lastJoint = joint;
+    triggerRailClack(inTunnel);
+  }
+}
+
+// ============================================================================
+// 7. SELF-VALIDATION & DETERMINISTIC 180s ANIMATION LOOP
+// ============================================================================
+
+function validateWorld() {
+  const results = [];
+  const assert = (name, cond, detail) => {
+    results.push({ name, pass: Boolean(cond), detail });
+    if (!cond) console.error(`[validateWorld FAIL] ${name}: ${detail}`);
+    else console.info(`[validateWorld PASS] ${name}: ${detail}`);
+  };
+
+  // 1. Bridge length accuracy
+  const bridgeSpan = D_BRIDGE_END - D_BRIDGE_START;
+  assert('Bridge Span', D_BRIDGE_END > D_BRIDGE_START && Math.abs(bridgeSpan - 150.0) < 1.5,
+    `span=${bridgeSpan.toFixed(3)}m (target 150.0m)`);
+
+  // 2. Tunnel straightness (|z| < 0.01)
+  let maxTunnelAbsZ = 0;
+  for (let s = D_TUNNEL_START; s <= D_TUNNEL_END; s += 2.0) {
+    getTrackFrame(s, _frCam);
+    maxTunnelAbsZ = Math.max(maxTunnelAbsZ, Math.abs(_frCam.pos.z));
+  }
+  assert('Tunnel Straightness', D_TUNNEL_END > D_TUNNEL_START && maxTunnelAbsZ < 0.01,
+    `len=${(D_TUNNEL_END - D_TUNNEL_START).toFixed(2)}m, max|z|=${maxTunnelAbsZ.toFixed(5)}m`);
+
+  // 3. Bridge pier footings embedded > 4.0m below terrain
+  let worstMargin = Infinity;
+  for (const f of viaductFootings) {
+    const margin = f.groundY - f.pierBotY;
+    worstMargin = Math.min(worstMargin, margin);
+  }
+  assert('Viaduct Pier Embedment', worstMargin > 4.0,
+    `${viaductFootings.length} piers checked, min embed=${worstMargin.toFixed(2)}m`);
+
+  // 4. Shot 6 & 7 tunnel camera clearances (z = 2.90 and z = 2.98)
+  const s6Train = 2.90 - DIM.CAR_HALF_W;
+  const s6Wall  = DIM.TUNNEL_HALF_W - 2.90;
+  const s7Train = 2.98 - DIM.CAR_HALF_W;
+  const s7Wall  = DIM.TUNNEL_HALF_W - 2.98;
+  assert('Shot 6 & 7 Tunnel Clearance', s6Train > 1.2 && s6Wall > 1.0 && s7Train > 1.2 && s7Wall > 1.0,
+    `s6(train=${s6Train.toFixed(2)}m, wall=${s6Wall.toFixed(2)}m), s7(train=${s7Train.toFixed(2)}m, wall=${s7Wall.toFixed(2)}m)`);
+
+  // 5. Final frame headDist buffer (at DURATION = 180s)
+  const finalDist = getHeadDist(DURATION);
+  const bufferRemain = D_TRACK_TOTAL - finalDist;
+  assert('Final Track Buffer', finalDist < D_TRACK_TOTAL - 60.0,
+    `headDist(${DURATION})=${finalDist.toFixed(2)}m, total=${D_TRACK_TOTAL.toFixed(2)}m, remain=${bufferRemain.toFixed(2)}m`);
+
+  // 6. Verify culled tunnel terrain triangles & preserved upper mountain ridge
+  assert('Tunnel Portal Triangle Culling', terrainInfo.culledTunnelTris > 0 && terrainInfo.preservedPeakTris > 0,
+    `culled=${terrainInfo.culledTunnelTris}, preservedPeakTris=${terrainInfo.preservedPeakTris}`);
+
+  // 7. Sleeper InstancedMesh right-handed matrix determinant (+1)
+  const det = window.__sleeperBasisDetCheck;
+  assert('Sleeper Matrix Right-Handed', typeof det === 'number' && Math.abs(det - 1.0) < 1e-4,
+    `det=${typeof det === 'number' ? det.toFixed(5) : det}`);
+
+  // 8. Distant snow peaks strictly north of alpine lake northern shore (z = -490)
+  const closestSouthEdgeZ = Math.max(...(window.__peakFootZs || [-999]));
+  assert('Snow Peaks Clear of Lake', closestSouthEdgeZ <= -495.0,
+    `closestSouthEdgeZ=${closestSouthEdgeZ.toFixed(1)}m (limit <= -495.0m)`);
+
+  // 9. Shot 4/6/7 main window spill light on camera-facing SOUTH side (localX < -1.5m)
+  const spillX = (trainParts.spillLights && trainParts.spillLights[0]) ? trainParts.spillLights[0].position.x : 99;
+  assert('Shot 4 Spill Light Camera-Side', spillX < -1.5,
+    `localX=${spillX.toFixed(2)}m (world +Z south side)`);
+
+  // 10. Alpenhof station platform strictly clear of train body
+  const platClear = zone5FX.stationPlatformInnerEdgeDist - DIM.CAR_HALF_W;
+  assert('Station Platform Clearance', platClear > 1.8,
+    `innerEdge=${zone5FX.stationPlatformInnerEdgeDist.toFixed(2)}m, trainGap=${platClear.toFixed(2)}m`);
+
+  // 11. Zone 4 -> Zone 5 track tangent continuity
+  const tBefore = getTrackFrame(D_Z4_END - 1.5, _frFront).T.clone();
+  const tAfter  = getTrackFrame(D_Z4_END + 1.5, _frBack).T.clone();
+  const dotJoin = tBefore.dot(tAfter);
+  assert('Zone 4-5 Tangent Continuity', dotJoin > 0.99,
+    `dot=${dotJoin.toFixed(5)} at D_Z4_END=${D_Z4_END.toFixed(1)}m`);
+
+  // 12. Zone 1 -> 23 and Zone 23 -> 456 actual spline tangent continuity (dot > 0.995)
+  const j1A = zone1Curve.getTangentAt(1.0).normalize();
+  const j1B = zone23Line.getTangentAt(0.0).normalize();
+  const j2A = zone23Line.getTangentAt(1.0).normalize();
+  const j2B = zone456Curve.getTangentAt(0.0).normalize();
+  const dot12 = j1A.dot(j1B), dot23 = j2A.dot(j2B);
+  assert('Track Joint Tangent Continuity', dot12 > 0.995 && dot23 > 0.995,
+    `z1->z23 dot=${dot12.toFixed(5)}, z23->z456 dot=${dot23.toFixed(5)}`);
+
+  // 13. Station transform matrix right-handed determinant (+1)
+  const stDet = zone5FX.stationBasisDet;
+  assert('Station Basis Right-Handed', Math.abs(stDet - 1.0) < 1e-4,
+    `det=${stDet.toFixed(5)}`);
+
+  // 14. Waterfall streams attached cleanly to cliff front face
+  assert('Waterfall Streams Attached to Cliff', zone5FX.waterfallTopGap < 2.0,
+    `maxTopGap=${zone5FX.waterfallTopGap.toFixed(2)}m (limit < 2.0m)`);
+
+  // 15. Boulders strictly clear of village station & camera corridors
+  let minRockVillageDist = Infinity;
+  const rList = window.__rockList || [];
+  for (const rk of rList) {
+    const dv = Math.hypot(rk.x - STATION_POS.x, rk.z - STATION_POS.z);
+    if (dv < minRockVillageDist) minRockVillageDist = dv;
+  }
+  assert('Boulders Clear of Village', minRockVillageDist >= 48.0,
+    `${rList.length} rocks checked, minVillageDist=${minRockVillageDist.toFixed(1)}m`);
+
+  const allPass = results.every((r) => r.pass);
+  console.log(`[validateWorld] Summary: ${allPass ? 'ALL PASSED' : 'FAILURES DETECTED'} | D_BRIDGE_START=${D_BRIDGE_START.toFixed(1)}, D_TUNNEL_START=${D_TUNNEL_START.toFixed(1)}, D_TUNNEL_END=${D_TUNNEL_END.toFixed(1)}, D_TRACK_TOTAL=${D_TRACK_TOTAL.toFixed(1)}`);
+  return { allPass, results, milestones: { D_BRIDGE_START, D_BRIDGE_END, D_TUNNEL_START, D_TUNNEL_END, D_TRACK_TOTAL, TOTAL_TRAIN_LEN } };
+}
+const validationReport = validateWorld();
+
+// Playback state
+let simTime = 0.0;
+let isPaused = false;
+let lastNow = performance.now();
+let manualLock = false;
+
+function renderAt(t) {
+  const ct = clamp(t, 0.0, DURATION);
+  const headDist = getHeadDist(ct);
+
+  updateTrain(headDist);
+  updateAtmosphere(ct);
+  updateCamera(ct, headDist);
+
+  skyDome.position.copy(camera.position);
+  skyUniforms.uTime.value = ct;
+  TEX.river.offset.y = -ct * 0.22;
+  if (lakeMesh) {
+    lakeMesh.visible = (ct >= 67.5 && ct <= 134.0);
+  }
+  if (zone5FX.waterfallTex) {
+    zone5FX.waterfallTex.offset.y = ct * 0.55;
+  }
+  for (let i = 0; i < zone5FX.smokePuffs.length; i++) {
+    const sp = zone5FX.smokePuffs[i];
+    const cy = (ct * 0.14 + sp.phase) % 1.0;
+    sp.mesh.position.x = sp.baseX + cy * 3.8;
+    sp.mesh.position.y = sp.baseY + cy * 9.5;
+    sp.mesh.scale.setScalar(0.75 + cy * 1.45);
+    sp.mesh.lookAt(camera.position);
+  }
+  if (lakeMaterial && lakeMesh && lakeMesh.visible) {
+    lakeMaterial.uniforms.uTime.value = ct;
+  }
+
+  // Gentle volumetric mist drift with smooth near-camera opacity fade
+  for (let i = 0; i < mistSprites.length; i++) {
+    const ms = mistSprites[i];
+    ms.mesh.position.x = ms.baseX + Math.sin(ct * 0.08 * ms.speed + ms.phase) * 5.0;
+    ms.mesh.position.y = ms.baseY + Math.cos(ct * 0.11 * ms.speed + ms.phase) * 0.6;
+    ms.mesh.lookAt(camera.position);
+    const dCam = camera.position.distanceTo(ms.mesh.position);
+    ms.mat.opacity = ms.baseOpacity * smoothstep(6.0, 24.0, dCam);
+  }
+
+  if (composer) composer.render();
+  else renderer.render(scene, camera);
+}
+
+const SHOT_BOUNDS = [14, 26, 36, 46, 52, 61, 69, 78, 92, 106, 118, 134, 152, 164, 173, 180];
+function getShotNumber(t) {
+  for (let i = 0; i < SHOT_BOUNDS.length; i++) {
+    if (t < SHOT_BOUNDS[i]) return i + 1;
+  }
+  return SHOT_BOUNDS.length;
+}
+function fmtTime(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+const hudEl = document.getElementById('hud');
+const hudPlay = document.getElementById('hud-play');
+const hudReplay = document.getElementById('hud-replay');
+const hudScrub = document.getElementById('hud-scrub');
+const hudTime = document.getElementById('hud-time');
+const hudShot = document.getElementById('hud-shot');
+const hudAudio = document.getElementById('hud-audio');
+let isScrubbing = false;
+let hudHideTimer = null;
+
+function syncHud() {
+  if (!hudEl) return;
+  if (!isScrubbing) hudScrub.value = simTime.toFixed(1);
+  hudTime.textContent = `${fmtTime(simTime)} / ${fmtTime(DURATION)}`;
+  hudShot.textContent = `S${String(getShotNumber(simTime)).padStart(2, '0')}`;
+  hudPlay.textContent = isPaused ? 'PLAY' : 'PAUSE';
+  hudAudio.textContent = (audio.ctx && audio.enabled) ? 'SOUND ON' : 'SOUND OFF';
+}
+function wakeHud() {
+  if (!hudEl) return;
+  hudEl.classList.remove('idle');
+  if (hudHideTimer) clearTimeout(hudHideTimer);
+  hudHideTimer = setTimeout(() => {
+    if (!isPaused && !isScrubbing) hudEl.classList.add('idle');
+  }, 3200);
+}
+
+hudPlay?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  manualLock = false;
+  isPaused = !isPaused;
+  syncHud();
+  wakeHud();
+});
+hudReplay?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  manualLock = false;
+  simTime = 0.0;
+  isPaused = false;
+  audio.lastJoint = -1;
+  renderAt(0.0);
+  syncHud();
+  wakeHud();
+});
+hudAudio?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!audio.ctx) {
+    initAudio();
+  } else if (audio.ctx.state === 'suspended') {
+    audio.ctx.resume();
+    audio.enabled = true;
+  } else {
+    audio.enabled = !audio.enabled;
+  }
+  syncHud();
+  wakeHud();
+});
+hudScrub?.addEventListener('pointerdown', () => { isScrubbing = true; wakeHud(); });
+hudScrub?.addEventListener('input', () => {
+  manualLock = false;
+  simTime = clamp(parseFloat(hudScrub.value) || 0, 0, DURATION);
+  renderAt(simTime);
+  syncHud();
+  wakeHud();
+});
+window.addEventListener('pointerup', () => { isScrubbing = false; wakeHud(); });
+window.addEventListener('pointermove', wakeHud, { passive: true });
+window.addEventListener('pointerdown', wakeHud, { passive: true });
+wakeHud();
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - lastNow) * 0.001, 0.1);
+  lastNow = now;
+
+  if (isPaused || manualLock) {
+    updateAudio(simTime, getHeadDist(simTime), true);
+    return;
+  }
+  simTime += dt;
+  if (simTime > DURATION) {
+    simTime = DURATION;
+    isPaused = true;
+    syncHud();
+    wakeHud();
+    updateAudio(simTime, getHeadDist(simTime), true);
+    return;
+  }
+  const headDist = getHeadDist(simTime);
+  updateAudio(simTime, headDist, false);
+  renderAt(simTime);
+  syncHud();
+}
+
+// Keyboard shortcuts (R = replay, Space = pause/resume)
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyR') {
+    manualLock = false;
+    simTime = 0.0;
+    isPaused = false;
+    audio.lastJoint = -1;
+    renderAt(0.0);
+    syncHud();
+    wakeHud();
+  } else if (e.code === 'Space') {
+    e.preventDefault();
+    isPaused = !isPaused;
+    syncHud();
+    wakeHud();
+  }
+});
+
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  if (composer) composer.setSize(w, h);
+  if (bloomPass) bloomPass.resolution.set(w, h);
+});
+
+// Read-only / inspection API for automated verification
+window.__ALPINE_TRAIN__ = {
+  setTime(t, lock = true) {
+    manualLock = lock;
+    simTime = clamp(t, 0, DURATION);
+    renderAt(simTime);
+    return this.getState();
+  },
+  resume() {
+    manualLock = false;
+    isPaused = false;
+  },
+  getState() {
+    return {
+      t: simTime,
+      headDist: getHeadDist(simTime),
+      camPos: camera.position.toArray(),
+      fov: camera.fov,
+      paused: isPaused,
+    };
+  },
+  validationReport,
+};
+
+if (window.__alpineStartTimer) {
+  clearTimeout(window.__alpineStartTimer);
+  window.__alpineStartTimer = null;
+}
+
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  const el = document.getElementById('err-overlay');
+  if (el) {
+    el.style.display = 'block';
+    el.textContent = 'WebGL 繪圖內容已中斷（可能是手機 GPU 記憶體不足或裝置切換背景），請重新整理頁面。';
+  }
+});
+
+// First frame & start loop
+renderAt(0.0);
+syncHud();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
