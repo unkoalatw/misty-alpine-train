@@ -38,6 +38,13 @@
       overflow: auto;
       white-space: pre-wrap;
     }
+    #vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      background: radial-gradient(ellipse at center, rgba(0,0,0,0) 56%, rgba(8,14,18,0.34) 100%);
+    }
     #hud {
       position: fixed;
       left: 0;
@@ -107,6 +114,7 @@
 </head>
 <body>
 <div id="err-overlay"></div>
+<div id="vignette" aria-hidden="true"></div>
 <div id="hud" role="toolbar" aria-label="Playback controls">
   <button id="hud-play" type="button" aria-label="Play or Pause">PAUSE</button>
   <button id="hud-replay" type="button" aria-label="Replay">REPLAY</button>
@@ -1032,18 +1040,83 @@ function createRiverFoamTexture() {
 function createTrainWindowTexture() {
   const c = makeCanvas(128, 128), ctx = c.getContext('2d');
   const g = ctx.createLinearGradient(0, 0, 0, 128);
-  g.addColorStop(0.0, '#1f2b33');
-  g.addColorStop(0.28, '#283640');
-  g.addColorStop(0.55, '#685538');
-  g.addColorStop(0.85, '#9d7d47');
-  g.addColorStop(1.0, '#4a3d27');
+  g.addColorStop(0.0, '#1c272e');
+  g.addColorStop(0.24, '#24313a');
+  g.addColorStop(0.50, '#725c39');
+  g.addColorStop(0.82, '#b0894a');
+  g.addColorStop(1.0, '#4a3b23');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
-  // Subtle curtain/blind & vertical mullion reflection
-  ctx.fillStyle = 'rgba(20,28,34,0.35)';
-  ctx.fillRect(0, 0, 128, 22);
-  ctx.fillStyle = 'rgba(255,235,190,0.14)';
-  ctx.fillRect(24, 52, 80, 56);
+  // Soft warm table-lamp pool inside carriage
+  const lg = ctx.createRadialGradient(64, 86, 4, 64, 86, 44);
+  lg.addColorStop(0.0, 'rgba(255,238,195,0.48)');
+  lg.addColorStop(1.0, 'rgba(255,200,120,0.0)');
+  ctx.fillStyle = lg;
+  ctx.fillRect(0, 32, 128, 96);
+  // Draped side curtains & top valence
+  ctx.fillStyle = 'rgba(18,26,30,0.52)';
+  ctx.fillRect(0, 0, 128, 18);
+  ctx.fillRect(0, 0, 16, 128);
+  ctx.fillRect(112, 0, 16, 128);
+  // Fine horizontal & vertical transom bar
+  ctx.fillStyle = 'rgba(30,36,42,0.58)';
+  ctx.fillRect(0, 34, 128, 4);
+  ctx.fillRect(62, 0, 4, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createGlowSpriteTexture() {
+  const s = 128;
+  const c = makeCanvas(s, s), ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(s/2, s/2, 0, s/2, s/2, s/2);
+  g.addColorStop(0.0, 'rgba(255,248,220,0.92)');
+  g.addColorStop(0.22, 'rgba(255,222,162,0.42)');
+  g.addColorStop(0.55, 'rgba(255,196,120,0.10)');
+  g.addColorStop(1.0, 'rgba(255,180,100,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createStationSignTexture() {
+  const c = makeCanvas(256, 64), ctx = c.getContext('2d');
+  ctx.fillStyle = '#263936';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.strokeStyle = '#e6dec4';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(5, 5, 246, 54);
+  ctx.fillStyle = '#f2e8ca';
+  ctx.font = 'bold 26px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ALPENHOF', 128, 28);
+  ctx.font = '11px sans-serif';
+  ctx.fillStyle = '#cfd7cc';
+  ctx.fillText('ALT. 1,420 M', 128, 49);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createChaletWindowTexture() {
+  const c = makeCanvas(64, 64), ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 64);
+  g.addColorStop(0.0, '#ffd48a');
+  g.addColorStop(0.65, '#ffba52');
+  g.addColorStop(1.0, '#c87e2e');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  // Crisp dark timber outer frame & windowpane mullions
+  ctx.strokeStyle = '#3b291c';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(2, 2, 60, 60);
+  ctx.fillStyle = '#3b291c';
+  ctx.fillRect(30, 0, 4, 64);
+  ctx.fillRect(0, 30, 64, 4);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -1057,6 +1130,9 @@ const TEX = {
   mist: createMistTexture(),
   river: createRiverFoamTexture(),
   windowGlow: createTrainWindowTexture(),
+  glowSprite: createGlowSpriteTexture(),
+  stationSign: createStationSignTexture(),
+  chaletWin: createChaletWindowTexture(),
 };
 
 // ============================================================================
@@ -2476,10 +2552,11 @@ function buildWaterfallAndVillage() {
   const wfGroup = new THREE.Group();
   const wfBaseX = WATERFALL_POS.x + 10.0;
   const wfBaseZ = WATERFALL_POS.z - 30.0;
-  const cliffMat = new THREE.MeshStandardMaterial({ color: '#4a5661', roughness: 0.94, metalness: 0.04, flatShading: true });
+  const cliffMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.04, flatShading: true });
+  const cragMat = new THREE.MeshStandardMaterial({ color: '#4c5966', roughness: 0.93, metalness: 0.04, flatShading: true });
   const snowCapMat = new THREE.MeshStandardMaterial({ color: '#e6eff6', roughness: 0.88, metalness: 0.02, flatShading: true });
 
-  // Steep organic alpine cliff wall directly behind waterfall streams (so streams anchor cleanly!)
+  // Steep organic alpine cliff wall with rock strata & moss/snow vertex coloring
   const cliffCenterZ = wfBaseZ - 14.5;
   const cliffGeo = new THREE.BoxGeometry(72.0, 62.0, 24.0, 12, 8, 4);
   const cp = cliffGeo.attributes.position;
@@ -2488,12 +2565,24 @@ function buildWaterfallAndVillage() {
     const hFrac = clamp((vy + 31.0) / 62.0, 0, 1);
     const sideTaper = 1.0 - Math.pow(Math.abs(vx) / 36.0, 2.2) * 0.45;
     vy = -31.0 + (vy + 31.0) * sideTaper;
-    // Slight backward batter near summit (z moves -3.5m at top) so streams hug face cleanly
     if (vz > 0) vz -= hFrac * 3.5;
     const n = fbm2(vx * 0.08 + 3.1, vy * 0.08 + vz * 0.06, 3);
     cp.setXYZ(k, vx + n * 2.8, vy + n * 2.0, vz + n * 1.4);
   }
   cliffGeo.computeVertexNormals();
+  const cNorm = cliffGeo.attributes.normal;
+  const cCols = new Float32Array(cp.count * 3);
+  const cDark = new THREE.Color('#3b4652'), cMid = new THREE.Color('#5a6773'), cMoss = new THREE.Color('#3d5242'), cSnow = new THREE.Color('#dbe6ef');
+  for (let k = 0; k < cp.count; k++) {
+    const py = cp.getY(k), ny = cNorm.getY(k);
+    const hf = clamp((py + 31.0) / 62.0, 0, 1);
+    const strata = 0.5 + 0.5 * Math.sin(py * 0.42 + fbm2(cp.getX(k) * 0.1, py * 0.08, 2) * 2.4);
+    _color.copy(cDark).lerp(cMid, strata * 0.65 + hf * 0.25);
+    if (hf < 0.28 && ny > 0.15) _color.lerp(cMoss, smoothstep(0.28, 0.06, hf) * 0.55);
+    if (hf > 0.72 && ny > 0.28) _color.lerp(cSnow, smoothstep(0.72, 0.90, hf) * smoothstep(0.28, 0.65, ny) * 0.85);
+    cCols[k*3] = _color.r; cCols[k*3+1] = _color.g; cCols[k*3+2] = _color.b;
+  }
+  cliffGeo.setAttribute('color', new THREE.BufferAttribute(cCols, 3));
   const cliffMesh = new THREE.Mesh(cliffGeo, cliffMat);
   cliffMesh.position.set(wfBaseX, WORLD.TRACK_Y + 25.0, cliffCenterZ);
   cliffMesh.receiveShadow = true;
@@ -2502,17 +2591,32 @@ function buildWaterfallAndVillage() {
 
   // Flanking side crag for natural silhouette
   const cragGeo = new THREE.ConeGeometry(28.0, 48.0, 10, 5);
-  const crag = new THREE.Mesh(cragGeo, cliffMat);
+  const crag = new THREE.Mesh(cragGeo, cragMat);
   crag.position.set(wfBaseX - 38.0, WORLD.TRACK_Y + 14.0, cliffCenterZ - 4.0);
   wfGroup.add(crag);
 
-  // Foam-lipped crest rock ledge masking top outflow edge
-  const lipMat = new THREE.MeshStandardMaterial({ color: '#c4dce3', roughness: 0.72 });
-  const lip1 = new THREE.Mesh(new THREE.BoxGeometry(12.5, 2.6, 5.5), lipMat);
-  lip1.position.set(wfBaseX - 3.5, WORLD.TRACK_Y + 46.5, cliffCenterZ + 8.8);
-  const lip2 = new THREE.Mesh(new THREE.BoxGeometry(7.8, 2.2, 4.8), lipMat);
-  lip2.position.set(wfBaseX + 9.5, WORLD.TRACK_Y + 37.5, cliffCenterZ + 9.2);
-  wfGroup.add(lip1, lip2);
+  // Organic displaced wet granite outflow boulder clusters masking waterfall crest
+  const lipBoulderGeo = new THREE.IcosahedronGeometry(1.0, 1);
+  const lbp = lipBoulderGeo.attributes.position;
+  for (let k = 0; k < lbp.count; k++) {
+    const x = lbp.getX(k), y = lbp.getY(k), z = lbp.getZ(k);
+    const d = 0.78 + fbm2(x * 2.1 + 1.3, z * 2.1 + y, 2) * 0.36;
+    lbp.setXYZ(k, x * d, y * d * 0.62, z * d);
+  }
+  lipBoulderGeo.computeVertexNormals();
+  const lipMat = new THREE.MeshStandardMaterial({ color: '#61707c', roughness: 0.68, flatShading: true });
+  for (const [bx, by, bz, sx, sy, sz] of [
+    [wfBaseX - 9.0, WORLD.TRACK_Y + 46.2, cliffCenterZ + 9.0, 4.4, 2.8, 3.6],
+    [wfBaseX + 2.0, WORLD.TRACK_Y + 46.0, cliffCenterZ + 9.2, 4.2, 2.6, 3.6],
+    [wfBaseX - 3.5, WORLD.TRACK_Y + 47.4, cliffCenterZ + 8.3, 6.2, 2.2, 3.4],
+    [wfBaseX + 6.0, WORLD.TRACK_Y + 37.2, cliffCenterZ + 9.6, 3.1, 2.0, 2.8],
+    [wfBaseX + 13.0, WORLD.TRACK_Y + 37.4, cliffCenterZ + 9.4, 3.2, 2.2, 2.8],
+  ]) {
+    const b = new THREE.Mesh(lipBoulderGeo, lipMat);
+    b.position.set(bx, by, bz);
+    b.scale.set(sx, sy, sz);
+    wfGroup.add(b);
+  }
 
   // Cascading animated waterfall ribbons anchored directly into cliff front face (z = cliffCenterZ + 12 - batter)
   zone5FX.waterfallTex = createWaterfallTexture();
@@ -2591,10 +2695,12 @@ function buildWaterfallAndVillage() {
   const stoneBase  = new THREE.MeshStandardMaterial({ map: TEX.masonry.map, color: '#7c7e7c', roughness: 0.92 });
   const platDeck   = new THREE.MeshStandardMaterial({ map: TEX.wood, color: '#6b533e', roughness: 0.88 });
   const winGlowMat = new THREE.MeshStandardMaterial({
-    color: '#ffe2a6',
+    map: TEX.chaletWin,
+    color: '#ffe8ba',
     emissive: '#ffb957',
-    emissiveIntensity: 0.45,
-    roughness: 0.2,
+    emissiveMap: TEX.chaletWin,
+    emissiveIntensity: 0.50,
+    roughness: 0.22,
   });
   const lampBulbMat = new THREE.MeshBasicMaterial({ color: '#ffe8b5' });
   zone5FX.villageGlowMats.push(winGlowMat);
@@ -2604,7 +2710,7 @@ function buildWaterfallAndVillage() {
     map: TEX.mist,
     color: '#e6eaee',
     transparent: true,
-    opacity: 0.24,
+    opacity: 0.14,
     depthWrite: false,
   });
   zone5FX.smokeMat = smokeMat;
@@ -2650,8 +2756,27 @@ function buildWaterfallAndVillage() {
     ridgeSnow.position.set(0, 1.4 + h * 1.02 + rh, 0);
     g.add(ridgeSnow);
 
-    // Glowing warm windows on front/back/side faces
-    const wGeo = new THREE.BoxGeometry(1.15, 1.25, 0.14);
+    // Half-timbered corner pilasters & horizontal belt beam
+    const pilGeo = new THREE.BoxGeometry(0.36, h * 1.04, 0.36);
+    for (const px of [-w * 0.5, w * 0.5]) {
+      for (const pz of [-d * 0.5, d * 0.5]) {
+        const pil = new THREE.Mesh(pilGeo, timberDark);
+        pil.position.set(px, 1.4 + h * 0.52, pz);
+        g.add(pil);
+      }
+    }
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(w + 0.75, 0.26, d + 0.75), timberDark);
+    belt.position.set(0, 1.4 + h * 0.55, 0);
+    g.add(belt);
+    // Charming wooden chalet balcony railing on front facade
+    const balDeck = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.14, 1.1), timberDark);
+    balDeck.position.set(0, 1.4 + h * 0.56, d * 0.5 + 0.65);
+    const balRail = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.14, 0.12), timberDark);
+    balRail.position.set(0, 1.4 + h * 0.56 + 0.72, d * 0.5 + 1.12);
+    g.add(balDeck, balRail);
+
+    // Glowing mullioned alpine windows on front/back/side faces
+    const wGeo = new THREE.BoxGeometry(1.22, 1.32, 0.14);
     for (const fz of [-1, 1]) {
       for (const wx of [-w * 0.26, w * 0.26]) {
         const win = new THREE.Mesh(wGeo, winGlowMat);
@@ -2663,9 +2788,11 @@ function buildWaterfallAndVillage() {
       }
     }
     for (const fx of [-1, 1]) {
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 1.25), winGlowMat);
-      sw.position.set(fx * (w * 0.5 + 0.04), 1.4 + h * 0.32, 0);
-      g.add(sw);
+      for (const wz of [-d * 0.24, d * 0.24]) {
+        const sw = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.28, 1.28), winGlowMat);
+        sw.position.set(fx * (w * 0.5 + 0.04), 1.4 + h * 0.32, wz);
+        g.add(sw);
+      }
     }
 
     // Stone chimney + animated rising smoke puffs
@@ -2715,7 +2842,31 @@ function buildWaterfallAndVillage() {
     stGroup.add(bench);
   }
 
-  // Warm vintage platform streetlamps + PointLight pools
+  // Crisp hanging ALPENHOF station signboard beneath platform awning canopy
+  const signMat = new THREE.MeshStandardMaterial({ map: TEX.stationSign, roughness: 0.45, metalness: 0.12 });
+  const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.15, 4.6), signMat);
+  signMesh.position.set(-(platInnerDist + 1.4), 3.68, 0.0);
+  stGroup.add(signMesh);
+
+  // Rustic wooden safety fence behind outer edge of platform
+  const fRailGeo = new THREE.BoxGeometry(0.10, 0.10, 14.0);
+  for (const fz of [-16.0, 16.0]) {
+    const rTop = new THREE.Mesh(fRailGeo, timberDark);
+    rTop.position.set(-(platInnerDist + platW - 0.18), 1.82, fz);
+    const rMid = new THREE.Mesh(fRailGeo, timberDark);
+    rMid.position.set(-(platInnerDist + platW - 0.18), 1.38, fz);
+    stGroup.add(rTop, rMid);
+  }
+
+  // Warm vintage platform streetlamps + soft additive halo sprites + PointLight pools
+  const lampHaloMat = new THREE.SpriteMaterial({
+    map: TEX.glowSprite,
+    color: '#ffd288',
+    transparent: true,
+    opacity: 0.68,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
   for (const lz of [-18.5, -9.0, 0.0, 9.0, 18.5]) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 3.8, 6), timberDark);
     pole.position.set(-(platInnerDist + 1.1), 2.85, lz);
@@ -2723,6 +2874,10 @@ function buildWaterfallAndVillage() {
     const globe = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), lampBulbMat);
     globe.position.set(-(platInnerDist + 1.1), 4.85, lz);
     stGroup.add(globe);
+    const halo = new THREE.Sprite(lampHaloMat);
+    halo.position.set(-(platInnerDist + 1.1), 4.85, lz);
+    halo.scale.set(3.2, 3.2, 1.0);
+    stGroup.add(halo);
     if (lz === -9.0 || lz === 0.0 || lz === 9.0) {
       const pl = new THREE.PointLight('#ffca7a', 4.0, 32.0, 1.4);
       pl.position.set(-(platInnerDist + 1.1), 4.6, lz);
@@ -3027,6 +3182,17 @@ function createTrainCar(spec, index) {
       const bulb = new THREE.Mesh(new THREE.CircleGeometry(0.16, 14), bulbMat);
       bulb.position.set(hx, 1.56, frontZ + 0.42);
       carGroup.add(bulb);
+      const flare = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: TEX.glowSprite,
+        color: '#ffefc2',
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }));
+      flare.position.set(hx, 1.56, frontZ + 0.48);
+      flare.scale.set(1.65, 1.65, 1.0);
+      carGroup.add(flare);
 
       const cone = new THREE.Mesh(beamGeo, coneMat);
       cone.position.set(hx, 1.56, frontZ + 0.40);
@@ -3293,6 +3459,38 @@ const skyMat = new THREE.ShaderMaterial({
 const skyDome = new THREE.Mesh(skyGeo, skyMat);
 scene.add(skyDome);
 
+// Subtle drifting atmospheric dust motes / twilight fireflies (320 points, 1 draw call)
+const MOTE_COUNT = 320;
+const motePos = new Float32Array(MOTE_COUNT * 3);
+const moteBase = new Float32Array(MOTE_COUNT * 3);
+const motePhase = new Float32Array(MOTE_COUNT);
+{
+  const mrng = mulberry32(2026);
+  for (let i = 0; i < MOTE_COUNT; i++) {
+    const mx = lerp(-420, 360, mrng());
+    const mz = lerp(-540, 140, mrng());
+    const my = WORLD.TRACK_Y + lerp(-1.5, 22.0, mrng());
+    motePos[i*3] = moteBase[i*3] = mx;
+    motePos[i*3+1] = moteBase[i*3+1] = my;
+    motePos[i*3+2] = moteBase[i*3+2] = mz;
+    motePhase[i] = mrng() * Math.PI * 2;
+  }
+}
+const moteGeo = new THREE.BufferGeometry();
+moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+const moteMat = new THREE.PointsMaterial({
+  map: TEX.glowSprite,
+  color: '#dce8ee',
+  size: 2.2,
+  transparent: true,
+  opacity: 0.34,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  sizeAttenuation: true,
+});
+const motePoints = new THREE.Points(moteGeo, moteMat);
+scene.add(motePoints);
+
 // Lighting: Golden morning sun (dynamic train-following shadow frustum) + cool sky hemisphere
 const sunLight = new THREE.DirectionalLight('#ffdfa8', 2.75);
 sunLight.castShadow = true;
@@ -3397,6 +3595,10 @@ function updateAtmosphere(t) {
   // Dynamically tint waterfall, chimney smoke & mist cards with sunset/twilight ambient color
   _color.set('#e8f7fb').lerp(_fogColA.set('#f5cdb0'), sunset * 0.58 * (1.0 - twilight));
   _color.lerp(_fogColA.set('#627496'), twilight * 0.78);
+  if (moteMat) {
+    moteMat.color.set('#dce8ee').lerp(_fogColA.set('#ffd28e'), Math.max(sunset * 0.7, twilight * 0.9));
+    moteMat.opacity = lerp(0.28, 0.56, Math.max(sunset * 0.4, twilight));
+  }
   if (zone5FX.wfMat) zone5FX.wfMat.color.copy(_color);
   if (zone5FX.smokeMat) zone5FX.smokeMat.color.copy(_color);
   for (let i = 0; i < mistSprites.length; i++) {
@@ -3898,6 +4100,15 @@ function renderAt(t) {
   if (lakeMaterial && lakeMesh && lakeMesh.visible) {
     lakeMaterial.uniforms.uTime.value = ct;
   }
+
+  // Gentle atmospheric mote / firefly drift
+  const mArr = moteGeo.attributes.position.array;
+  for (let i = 0; i < MOTE_COUNT; i++) {
+    const ph = motePhase[i];
+    mArr[i*3]     = moteBase[i*3]     + Math.sin(ct * 0.25 + ph) * 2.6;
+    mArr[i*3 + 1] = moteBase[i*3 + 1] + Math.cos(ct * 0.34 + ph * 1.3) * 1.2;
+  }
+  moteGeo.attributes.position.needsUpdate = true;
 
   // Gentle volumetric mist drift with smooth near-camera opacity fade
   for (let i = 0; i < mistSprites.length; i++) {
