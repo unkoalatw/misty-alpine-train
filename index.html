@@ -121,6 +121,7 @@
   <input id="hud-scrub" type="range" min="0" max="180" step="0.1" value="0" aria-label="Timeline" />
   <span id="hud-time">00:00 / 03:00</span>
   <span id="hud-shot">S01</span>
+  <button id="hud-qual" type="button" aria-label="Graphics quality">AUTO</button>
   <button id="hud-horn" type="button" aria-label="Blow horn">HORN</button>
   <button id="hud-audio" type="button" aria-label="Toggle audio">SOUND OFF</button>
 </div>
@@ -1429,11 +1430,9 @@ const PROC_MATS = {
 // ============================================================================
 
 const renderer = new THREE.WebGLRenderer({
-  antialias: true,
+  antialias: (window.innerWidth >= 900 && (window.devicePixelRatio || 1) < 2),
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1441,23 +1440,58 @@ renderer.toneMappingExposure = 1.06;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 
+// Cross-device adaptive quality tiering + live Dynamic Resolution Scaling (DRS)
+const QUALITY_PROFILES = {
+  HIGH: { maxDpr: 1.75, minDpr: 0.90, shadowSize: 2048, shadowSoft: true,  bloom: true,  reflSize: 1024, waterQ: 1.00 },
+  MED:  { maxDpr: 1.25, minDpr: 0.75, shadowSize: 1024, shadowSoft: true,  bloom: true,  reflSize: 512,  waterQ: 0.65 },
+  LOW:  { maxDpr: 0.90, minDpr: 0.60, shadowSize: 1024, shadowSoft: false, bloom: false, reflSize: 256,  waterQ: 0.35 },
+};
+function detectInitialTier() {
+  const isTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const w = window.innerWidth || 1280;
+  const cores = navigator.hardwareConcurrency || 4;
+  const mem = navigator.deviceMemory || 4;
+  let gpu = '';
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) gpu = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+  } catch (_) {}
+  const lowGpu = /swiftshader|llvmpipe|software|mali-4|mali-g31|mali-g52|adreno\s*[345]|powervr|intel.*hd\s*(4|5|6)/i.test(gpu);
+  const midGpu = /intel.*(uhd|iris)|mali-g|adreno\s*6[0-4]|apple\s*gpu/i.test(gpu);
+  if (lowGpu || mem <= 2 || cores <= 2) return 'LOW';
+  if (isTouch || w < 900 || midGpu || mem <= 4 || cores <= 4) return 'MED';
+  return 'HIGH';
+}
+const PERF = {
+  mode: 'AUTO',              // 'AUTO' | 'HIGH' | 'MED' | 'LOW'
+  tier: detectInitialTier(), // active resolved tier
+  dpr: 1.0,
+  emaFrameMs: 16.7,
+  lastAdjustMs: 0,
+  useBloom: true,
+};
+PERF.dpr = Math.min(window.devicePixelRatio || 1, QUALITY_PROFILES[PERF.tier].maxDpr);
+renderer.setPixelRatio(PERF.dpr);
+renderer.setSize(window.innerWidth, window.innerHeight);
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#6a828b');
 scene.fog = new THREE.FogExp2('#6a828b', 0.0085);
 
 const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.25, 2600);
 
-// Post-processing with safe fallback
+// Post-processing with half-resolution bloom (75% less fill-rate, visually identical glow!)
 let composer = null;
 let bloomPass = null;
 try {
   composer = new EffectComposer(renderer);
-  composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  composer.setPixelRatio(PERF.dpr);
   composer.setSize(window.innerWidth, window.innerHeight);
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
   bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth * 0.5)), Math.max(1, Math.floor(window.innerHeight * 0.5))),
     0.24, // strength
     0.42, // radius
     0.90  // threshold
@@ -1469,6 +1503,8 @@ try {
   console.warn('[AlpineTrain] Post-processing fallback to direct renderer:', err);
   composer = null;
 }
+PERF.useBloom = Boolean(composer && QUALITY_PROFILES[PERF.tier].bloom);
+renderer.toneMappingExposure = PERF.useBloom ? 1.06 : 1.22;
 
 // ----------------------------------------------------------------------------
 // 5.1 Non-Uniform High-Detail Terrain Mesh with Exact Tunnel Portal Cutout
@@ -2262,6 +2298,7 @@ function buildWaterSystems() {
       uFogDensity: { value: 0.00118 },
       uSunset: { value: 0.0 },
       uTwilight: { value: 0.0 },
+      uQuality: { value: QUALITY_PROFILES[PERF.tier].waterQ },
       uLakeCenter: { value: new THREE.Vector2(WORLD.LAKE_CX, WORLD.LAKE_CZ) },
       uLakeRadii: { value: new THREE.Vector2(WORLD.LAKE_RX, WORLD.LAKE_RZ) },
     },
@@ -2287,6 +2324,7 @@ function buildWaterSystems() {
       uniform float uFogDensity;
       uniform float uSunset;
       uniform float uTwilight;
+      uniform float uQuality;
       uniform vec2 uLakeCenter;
       uniform vec2 uLakeRadii;
       varying vec4 vUv;
@@ -2373,8 +2411,10 @@ function buildWaterSystems() {
         float n2 = vnoise(p2);
         g += vec2(vnoise(p2 + vec2(e, 0.0)) - n2, vnoise(p2 + vec2(0.0, e)) - n2) * (0.032 / e) * detailWeight;
 
-        float n3 = vnoise(p3);
-        g += vec2(vnoise(p3 + vec2(e, 0.0)) - n3, vnoise(p3 + vec2(0.0, e)) - n3) * (0.020 / e) * detailWeight * detailWeight;
+        if (uQuality > 0.45 && detailWeight > 0.15) {
+          float n3 = vnoise(p3);
+          g += vec2(vnoise(p3 + vec2(e, 0.0)) - n3, vnoise(p3 + vec2(0.0, e)) - n3) * (0.020 / e) * detailWeight * detailWeight;
+        }
         return g;
       }
 
@@ -2415,14 +2455,18 @@ function buildWaterSystems() {
         // Slight micro-grazing boost preserves realistic crispness on distant alpine water
         float reflWeight = clamp(mix(fresnel, fresnel * 1.12 + 0.04, smoothstep(80.0, 420.0, dist)), 0.03, 0.96);
 
-        // Real-time planar Reflector sample with wave-slope distortion + tiny chromatic edge shimmer
+        // Real-time planar Reflector sample (3-tap chromatic shimmer on HIGH, 1-tap fast path on MED/LOW!)
         vec4 projUv = vUv;
         float distortScale = mix(0.028, 0.008, smoothstep(45.0, 440.0, dist)) * projUv.w;
         vec2 dUv = N.xz * distortScale * 2.2;
         vec3 reflCol;
-        reflCol.r = texture2DProj(tDiffuse, vec4(projUv.xy + dUv * 1.04, projUv.zw)).r;
-        reflCol.g = texture2DProj(tDiffuse, vec4(projUv.xy + dUv,        projUv.zw)).g;
-        reflCol.b = texture2DProj(tDiffuse, vec4(projUv.xy + dUv * 0.95, projUv.zw)).b;
+        if (uQuality > 0.75) {
+          reflCol.r = texture2DProj(tDiffuse, vec4(projUv.xy + dUv * 1.04, projUv.zw)).r;
+          reflCol.g = texture2DProj(tDiffuse, vec4(projUv.xy + dUv,        projUv.zw)).g;
+          reflCol.b = texture2DProj(tDiffuse, vec4(projUv.xy + dUv * 0.95, projUv.zw)).b;
+        } else {
+          reflCol = texture2DProj(tDiffuse, vec4(projUv.xy + dUv, projUv.zw)).rgb;
+        }
 
         // Subtle energy conservation on reflection in deep twilight/dusk
         float reflGain = mix(0.96, 0.88, uTwilight);
@@ -2436,11 +2480,16 @@ function buildWaterSystems() {
         vec3 midRock = vec3(0.08, 0.11, 0.11) * (0.72 + 0.48 * pebble);
         vec3 bedCol = mix(shallowSand, midRock, smoothstep(0.4, 2.8, depthM));
 
-        // Dual-layer animated Voronoi caustics concentrated strictly on the sunlit shallow shelf
-        float c1 = voronoiCaustic(bedP * 0.62 + vec2(uTime * 0.05, -uTime * 0.04), uTime);
-        float c2 = voronoiCaustic(bedP * 0.94 + vec2(-uTime * 0.06, uTime * 0.05) + 3.7, uTime * 0.85);
-        float caustic = (c1 * 0.58 + c2 * 0.42) * exp(-depthM * 0.92) * smoothstep(0.05, 0.30, depthM) * (1.0 - uTwilight * 0.80);
-        bedCol += uSunColor * vec3(0.75, 0.95, 1.0) * caustic * 0.34;
+        // Dual-layer animated Voronoi caustics strictly on sunlit shallow shelf (skip 18 loops on deep/far/twilight pixels!)
+        float caustic = 0.0;
+        if (uQuality > 0.45 && depthM < 3.2 && depthM > 0.04 && uTwilight < 0.85 && dist < 340.0) {
+          float c1 = voronoiCaustic(bedP * 0.62 + vec2(uTime * 0.05, -uTime * 0.04), uTime);
+          float c2 = (uQuality > 0.75)
+            ? voronoiCaustic(bedP * 0.94 + vec2(-uTime * 0.06, uTime * 0.05) + 3.7, uTime * 0.85)
+            : c1;
+          caustic = (c1 * 0.58 + c2 * 0.42) * exp(-depthM * 0.92) * smoothstep(0.05, 0.30, depthM) * (1.0 - uTwilight * 0.80);
+          bedCol += uSunColor * vec3(0.75, 0.95, 1.0) * caustic * 0.34;
+        }
 
         // Physical Beer-Lambert exponential light absorption (red absorbs fastest -> glacial jade/turquoise -> deep alpine sapphire-slate)
         vec3 absorbCoeff = vec3(1.18, 0.52, 0.36);
@@ -2498,8 +2547,7 @@ function buildWaterSystems() {
     `,
   };
 
-  const isCompactHiDPI = (renderer.getPixelRatio() > 1.5 && window.innerWidth < 800);
-  const reflSize = isCompactHiDPI ? 512 : 1024;
+  const reflSize = QUALITY_PROFILES[PERF.tier].reflSize;
   lakeMesh = new Reflector(lakeGeo, {
     clipBias: 0.003,
     textureWidth: reflSize,
@@ -3852,33 +3900,36 @@ const skyMat = new THREE.ShaderMaterial({
 const skyDome = new THREE.Mesh(skyGeo, skyMat);
 scene.add(skyDome);
 
-// Subtle drifting atmospheric dust motes / twilight fireflies (320 points, 1 draw call)
+// Subtle drifting atmospheric dust motes / twilight fireflies (320 points, 1 draw call, 100% GPU animated!)
 const MOTE_COUNT = 320;
 const motePos = new Float32Array(MOTE_COUNT * 3);
-const moteBase = new Float32Array(MOTE_COUNT * 3);
 const motePhase = new Float32Array(MOTE_COUNT);
 {
   const mrng = mulberry32(2026);
   for (let i = 0; i < MOTE_COUNT; i++) {
-    const mx = lerp(-420, 360, mrng());
-    const mz = lerp(-540, 140, mrng());
-    const my = WORLD.TRACK_Y + lerp(-1.5, 22.0, mrng());
-    motePos[i*3] = moteBase[i*3] = mx;
-    motePos[i*3+1] = moteBase[i*3+1] = my;
-    motePos[i*3+2] = moteBase[i*3+2] = mz;
-    motePhase[i] = mrng() * Math.PI * 2;
+    motePos[i*3]   = lerp(-420, 360, mrng());
+    motePos[i*3+1] = WORLD.TRACK_Y + lerp(-1.5, 22.0, mrng());
+    motePos[i*3+2] = lerp(-540, 140, mrng());
+    motePhase[i]   = mrng() * Math.PI * 2;
   }
 }
 const moteGeo = new THREE.BufferGeometry();
 moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+moteGeo.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
 const moteMat = new THREE.ShaderMaterial({
   uniforms: {
     uColor: { value: new THREE.Color('#dce8ee') },
     uOpacity: { value: 0.34 },
+    uTime: { value: 0.0 },
   },
   vertexShader: /* glsl */`
+    attribute float aPhase;
+    uniform float uTime;
     void main() {
-      vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+      vec3 p = position;
+      p.x += sin(uTime * 0.25 + aPhase) * 2.6;
+      p.y += cos(uTime * 0.34 + aPhase * 1.3) * 1.2;
+      vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
       gl_PointSize = clamp(280.0 / -mvPos.z, 2.0, 9.0);
       gl_Position = projectionMatrix * mvPos;
     }
@@ -3904,7 +3955,9 @@ scene.add(motePoints);
 // Lighting: Golden morning sun (dynamic train-following shadow frustum) + cool sky hemisphere
 const sunLight = new THREE.DirectionalLight('#ffdfa8', 2.75);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+const _initShadowSize = QUALITY_PROFILES[PERF.tier].shadowSize;
+sunLight.shadow.mapSize.set(_initShadowSize, _initShadowSize);
+if (!QUALITY_PROFILES[PERF.tier].shadowSoft) renderer.shadowMap.type = THREE.PCFShadowMap;
 sunLight.shadow.camera.near = 20;
 sunLight.shadow.camera.far = 650;
 sunLight.shadow.bias = -0.0005;
@@ -4771,14 +4824,8 @@ function renderAt(t) {
     lakeMaterial.uniforms.uTime.value = ct;
   }
 
-  // Gentle atmospheric mote / firefly drift
-  const mArr = moteGeo.attributes.position.array;
-  for (let i = 0; i < MOTE_COUNT; i++) {
-    const ph = motePhase[i];
-    mArr[i*3]     = moteBase[i*3]     + Math.sin(ct * 0.25 + ph) * 2.6;
-    mArr[i*3 + 1] = moteBase[i*3 + 1] + Math.cos(ct * 0.34 + ph * 1.3) * 1.2;
-  }
-  moteGeo.attributes.position.needsUpdate = true;
+  // 100% GPU-animated atmospheric mote / firefly drift (zero CPU loop, zero VBO upload!)
+  moteMat.uniforms.uTime.value = ct;
 
   // Gentle volumetric mist drift with smooth near-camera opacity fade
   for (let i = 0; i < mistSprites.length; i++) {
@@ -4790,7 +4837,7 @@ function renderAt(t) {
     ms.mat.opacity = ms.baseOpacity * smoothstep(6.0, 24.0, dCam);
   }
 
-  if (composer) composer.render();
+  if (PERF.useBloom && composer) composer.render();
   else renderer.render(scene, camera);
 }
 
@@ -4811,16 +4858,76 @@ const hudReplay = document.getElementById('hud-replay');
 const hudScrub = document.getElementById('hud-scrub');
 const hudTime = document.getElementById('hud-time');
 const hudShot = document.getElementById('hud-shot');
+const hudQual = document.getElementById('hud-qual');
 const hudHorn = document.getElementById('hud-horn');
 const hudAudio = document.getElementById('hud-audio');
 let isScrubbing = false;
 let hudHideTimer = null;
+
+function applyQualityProfile(tier, customDpr) {
+  const prof = QUALITY_PROFILES[tier] || QUALITY_PROFILES.MED;
+  PERF.tier = tier;
+  const maxAllowed = Math.min(window.devicePixelRatio || 1, prof.maxDpr);
+  PERF.dpr = customDpr !== undefined ? clamp(customDpr, prof.minDpr, maxAllowed) : maxAllowed;
+  PERF.useBloom = Boolean(composer && prof.bloom);
+  renderer.toneMappingExposure = PERF.useBloom ? 1.06 : 1.22;
+
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setPixelRatio(PERF.dpr);
+  renderer.setSize(w, h);
+  if (composer) {
+    composer.setPixelRatio(PERF.dpr);
+    composer.setSize(w, h);
+  }
+  if (bloomPass) {
+    bloomPass.resolution.set(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+  }
+
+  // Resize lake Reflector render target dynamically
+  const rt = lakeMesh && lakeMesh.getRenderTarget && lakeMesh.getRenderTarget();
+  if (rt && (rt.width !== prof.reflSize || rt.height !== prof.reflSize)) {
+    rt.setSize(prof.reflSize, prof.reflSize);
+  }
+  if (lakeMaterial && lakeMaterial.uniforms && lakeMaterial.uniforms.uQuality) {
+    lakeMaterial.uniforms.uQuality.value = prof.waterQ;
+  }
+
+  // Adjust shadow map size & filter mode cleanly (reallocate only when changed)
+  if (sunLight.shadow.mapSize.x !== prof.shadowSize) {
+    sunLight.shadow.mapSize.set(prof.shadowSize, prof.shadowSize);
+    if (sunLight.shadow.map) {
+      sunLight.shadow.map.dispose();
+      sunLight.shadow.map = null;
+    }
+  }
+  const targetShadowType = prof.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  if (renderer.shadowMap.type !== targetShadowType) {
+    renderer.shadowMap.type = targetShadowType;
+    renderer.shadowMap.needsUpdate = true;
+  }
+}
+
+hudQual?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const order = ['AUTO', 'HIGH', 'MED', 'LOW'];
+  PERF.mode = order[(order.indexOf(PERF.mode) + 1) % order.length];
+  if (PERF.mode === 'AUTO') {
+    PERF.emaFrameMs = 16.7;
+    applyQualityProfile(detectInitialTier());
+  } else {
+    applyQualityProfile(PERF.mode);
+  }
+  if (isPaused || manualLock) renderAt(simTime);
+  syncHud();
+  wakeHud();
+});
 
 function syncHud() {
   if (!hudEl) return;
   if (!isScrubbing) hudScrub.value = simTime.toFixed(1);
   hudTime.textContent = `${fmtTime(simTime)} / ${fmtTime(DURATION)}`;
   hudShot.textContent = `S${String(getShotNumber(simTime)).padStart(2, '0')}`;
+  if (hudQual) hudQual.textContent = PERF.mode === 'AUTO' ? `AUTO·${PERF.tier}` : PERF.tier;
   hudPlay.textContent = isPaused ? 'PLAY' : 'PAUSE';
   hudAudio.textContent = (audio.ctx && audio.enabled) ? 'SOUND ON' : 'SOUND OFF';
 }
@@ -4889,13 +4996,41 @@ wakeHud();
 
 function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.min((now - lastNow) * 0.001, 0.1);
+  const rawMs = now - lastNow;
+  const dt = Math.min(rawMs * 0.001, 0.1);
   lastNow = now;
 
   if (isPaused || manualLock) {
     updateAudio(simTime, getHeadDist(simTime), true);
     return;
   }
+
+  // Live Dynamic Resolution Scaling (DRS) with 1.5s cooldown & hysteresis (AUTO mode only)
+  if (PERF.mode === 'AUTO' && rawMs > 4 && rawMs < 250) {
+    PERF.emaFrameMs = PERF.emaFrameMs * 0.92 + rawMs * 0.08;
+    if (now - PERF.lastAdjustMs > 1500) {
+      const prof = QUALITY_PROFILES[PERF.tier];
+      if (PERF.emaFrameMs > 34.0) { // < 29 FPS -> step down DPR, then tier
+        if (PERF.dpr > prof.minDpr + 0.05) {
+          applyQualityProfile(PERF.tier, PERF.dpr - 0.15);
+          PERF.lastAdjustMs = now;
+        } else if (PERF.tier === 'HIGH') {
+          applyQualityProfile('MED');
+          PERF.lastAdjustMs = now;
+        } else if (PERF.tier === 'MED') {
+          applyQualityProfile('LOW');
+          PERF.lastAdjustMs = now;
+        }
+      } else if (PERF.emaFrameMs < 17.5) { // > 57 FPS -> gently restore DPR up to tier cap
+        const maxDpr = Math.min(window.devicePixelRatio || 1, prof.maxDpr);
+        if (PERF.dpr < maxDpr - 0.05) {
+          applyQualityProfile(PERF.tier, PERF.dpr + 0.10);
+          PERF.lastAdjustMs = now;
+        }
+      }
+    }
+  }
+
   simTime += dt;
   if (simTime > DURATION) {
     simTime = DURATION;
@@ -4939,9 +5074,7 @@ window.addEventListener('resize', () => {
   const w = window.innerWidth, h = window.innerHeight;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(w, h);
-  if (composer) composer.setSize(w, h);
-  if (bloomPass) bloomPass.resolution.set(w, h);
+  applyQualityProfile(PERF.tier, PERF.dpr);
 });
 
 // Read-only / inspection API for automated verification
@@ -4951,6 +5084,26 @@ window.__ALPINE_TRAIN__ = {
     simTime = clamp(t, 0, DURATION);
     renderAt(simTime);
     return this.getState();
+  },
+  setQuality(mode) {
+    PERF.mode = mode;
+    if (mode === 'AUTO') applyQualityProfile(detectInitialTier());
+    else applyQualityProfile(mode);
+    renderAt(simTime);
+    syncHud();
+    return this.getPerfState();
+  },
+  getPerfState() {
+    const rt = lakeMesh && lakeMesh.getRenderTarget && lakeMesh.getRenderTarget();
+    return {
+      mode: PERF.mode,
+      tier: PERF.tier,
+      dpr: PERF.dpr,
+      useBloom: PERF.useBloom,
+      shadowSize: sunLight.shadow.mapSize.x,
+      reflSize: rt ? rt.width : 0,
+      emaFrameMs: Number(PERF.emaFrameMs.toFixed(1)),
+    };
   },
   resume() {
     manualLock = false;
