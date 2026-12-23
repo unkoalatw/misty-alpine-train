@@ -1045,7 +1045,12 @@ varying vec3 vProcWNorm;
 
 // 4.5 Pure GLSL micro-roughness brushed enamel train paint
 function createProcBrushedPaintMaterial(colorHex, baseRough = 0.42, metal = 0.24) {
-  const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: baseRough, metalness: metal });
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness: baseRough,
+    metalness: metal,
+    envMapIntensity: 1.32,
+  });
   mat.customProgramCacheKey = () => `proc-paint-${baseRough}`;
   mat.onBeforeCompile = (shader) => {
     injectWorldPosVarying(shader);
@@ -1058,7 +1063,15 @@ varying vec3 vProcWNorm;
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
          float micro = pNoise2(vProcWPos.xz * 7.5 + vProcWPos.y * 3.0);
-         roughnessFactor = clamp(roughnessFactor + (micro - 0.5) * 0.14, 0.18, 0.85);`
+         float streak = pNoise2(vec2(vProcWPos.x * 16.0, vProcWPos.z * 16.0 + vProcWPos.y * 1.4));
+         roughnessFactor = clamp(roughnessFactor + (micro - 0.5) * 0.14 + (streak - 0.5) * 0.06, 0.16, 0.85);`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         // Subtle vertical AO weathering near lower body skirt
+         float skirtAo = mix(0.86, 1.0, smoothstep(24.0, 26.2, vProcWPos.y));
+         diffuseColor.rgb *= skirtAo;`
       );
   };
   return mat;
@@ -1070,8 +1083,9 @@ function createProcTrainWindowMaterial() {
     color: '#2d3f4a',
     emissive: '#ffb85c',
     emissiveIntensity: 0.52,
-    roughness: 0.18,
-    metalness: 0.55,
+    roughness: 0.12,
+    metalness: 0.68,
+    envMapIntensity: 1.60,
   });
   mat.customProgramCacheKey = () => 'proc-train-win-v1';
   mat.onBeforeCompile = (shader) => {
@@ -1757,9 +1771,10 @@ function buildTrack() {
 
   // Twin continuous steel rails (top face EXACTLY at local y = 0.00, [-0.16, 0.00])
   const railMat = new THREE.MeshStandardMaterial({
-    color: '#a2abb2',
-    metalness: 0.88,
-    roughness: 0.25,
+    color: '#b4bcc2',
+    metalness: 0.94,
+    roughness: 0.22,
+    envMapIntensity: 1.55,
   });
   const hw = DIM.RAIL_W * 0.5;
   const railProfileFor = (offset) => [
@@ -2426,6 +2441,15 @@ function buildWaterSystems() {
         return a2 / max(3.14159265 * denom * denom, 1e-5);
       }
 
+      // Smith GGX geometric masking/shadowing term (prevents over-bright grazing wave crests)
+      float G_SmithGGX(float NdotV, float NdotL, float roughness) {
+        float r = roughness + 1.0;
+        float k = (r * r) * 0.125;
+        float gv = NdotV / (NdotV * (1.0 - k) + k);
+        float gl = NdotL / (NdotL * (1.0 - k) + k);
+        return gv * gl;
+      }
+
       void main() {
         vec2 wp = vWorldPos.xz;
         float dist = length(cameraPosition - vWorldPos);
@@ -2440,13 +2464,16 @@ function buildWaterSystems() {
         // Gentle edge ripple calm near shoreline
         float shoreCalm = smoothstep(0.0, 0.65, depthM);
 
+        // Slowly breathing alpine wind-gust lanes (calm glassy pockets beside rippled breeze paths!)
+        float windGust = 0.55 + 0.65 * vnoise(wp * 0.018 + vec2(uTime * 0.055, -uTime * 0.038));
+
         // Multi-scale anti-aliased wave normal
         float distFade = smoothstep(560.0, 75.0, dist);
         float waveH;
         vec2 gGrad;
         sampleGerstner(wp, uTime, waveH, gGrad);
-        vec2 cGrad = sampleCapillaryGrad(wp, uTime, distFade);
-        vec2 totalGrad = (gGrad * 0.85 + cGrad * (0.48 + 0.52 * distFade)) * mix(0.45, 1.0, shoreCalm);
+        vec2 cGrad = sampleCapillaryGrad(wp, uTime, distFade) * windGust;
+        vec2 totalGrad = (gGrad * (0.68 + 0.32 * windGust) + cGrad * (0.48 + 0.52 * distFade)) * mix(0.45, 1.0, shoreCalm);
         vec3 N = normalize(vec3(-totalGrad.x, 1.0, -totalGrad.y));
 
         // Physically accurate Schlick Fresnel (water IOR 1.333 => F0 = 0.0204)
@@ -2517,8 +2544,8 @@ function buildWaterSystems() {
         // Add subtle roughness increase far away to prevent shimmering aliasing
         float rTight = mix(0.032, 0.058, smoothstep(80.0, 500.0, dist));
         float rBroad = mix(0.145, 0.210, smoothstep(80.0, 500.0, dist));
-        float specTight = D_GGX(NdotH, rTight) * 0.085;
-        float specMid   = D_GGX(NdotH, rBroad) * 0.115;
+        float specTight = D_GGX(NdotH, rTight) * G_SmithGGX(NdotV, NdotL, rTight) * 0.095;
+        float specMid   = D_GGX(NdotH, rBroad) * G_SmithGGX(NdotV, NdotL, rBroad) * 0.125;
         float sunFade   = 1.0 - uTwilight * 0.80;
         vec3 sunTint    = mix(uSunColor, vec3(1.0, 0.66, 0.36), uSunset * 0.65);
         col += sunTint * (specTight + specMid) * NdotL * (0.35 + 0.65 * fresnel) * sunFade;
@@ -3304,6 +3331,39 @@ function buildWaterfallAndVillage() {
   signMesh.position.set(-(platInnerDist + 1.4), 3.68, 0.0);
   stGroup.add(signMesh);
 
+  // Double-sided 3D Swiss railway platform clock (zero texture!)
+  const clkGroup = new THREE.Group();
+  clkGroup.position.set(-(platInnerDist + 1.25), 3.68, 5.2);
+  const clkCase = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.42, 0.42, 0.16, 18),
+    new THREE.MeshStandardMaterial({ color: '#1e2428', metalness: 0.72, roughness: 0.30 })
+  );
+  clkCase.rotation.x = Math.PI * 0.5;
+  clkGroup.add(clkCase);
+  const clkDialMat = new THREE.MeshBasicMaterial({ color: '#f3ebd8' });
+  const clkHandMat = new THREE.MeshBasicMaterial({ color: '#14171a' });
+  const clkSecMat = new THREE.MeshBasicMaterial({ color: '#d82820' });
+  for (const sgn of [-1, 1]) {
+    const dial = new THREE.Mesh(new THREE.CircleGeometry(0.37, 18), clkDialMat);
+    dial.position.z = sgn * 0.086;
+    if (sgn < 0) dial.rotation.y = Math.PI;
+    clkGroup.add(dial);
+    const hr = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.20, 0.015), clkHandMat);
+    hr.position.set(0.06, 0.05, sgn * 0.095);
+    hr.rotation.z = -0.82;
+    const mn = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.28, 0.015), clkHandMat);
+    mn.position.set(-0.04, 0.09, sgn * 0.098);
+    mn.rotation.z = 0.42;
+    const sc = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.31, 0.015), clkSecMat);
+    sc.position.set(0.02, -0.04, sgn * 0.101);
+    sc.rotation.z = 2.65;
+    clkGroup.add(hr, mn, sc);
+  }
+  const clkStem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.65, 6), timberDark);
+  clkStem.position.set(0, 0.62, 0);
+  clkGroup.add(clkStem);
+  stGroup.add(clkGroup);
+
   // Rustic wooden safety fence behind outer edge of platform
   const fRailGeo = new THREE.BoxGeometry(0.10, 0.10, 14.0);
   for (const fz of [-16.0, 16.0]) {
@@ -3622,10 +3682,18 @@ function createTrainCar(spec, index) {
       carGroup.add(buf);
     }
 
-    // Folded alpine pantograph silhouette mounted on rear locomotive roof
+    // Folded alpine pantograph silhouette mounted on rear locomotive roof (with 4 ceramic insulators!)
+    const insMat = new THREE.MeshStandardMaterial({ color: '#cfd6da', roughness: 0.28, metalness: 0.12 });
     const pBase = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.10, 1.4), darkMat);
     pBase.position.set(0, DIM.HVAC_MAX_Y - 0.16, -len * 0.34);
     carGroup.add(pBase);
+    for (const ix of [-0.46, 0.46]) {
+      for (const iz of [-0.56, 0.56]) {
+        const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.22, 8), insMat);
+        ins.position.set(ix, DIM.HVAC_MAX_Y - 0.06, -len * 0.34 + iz);
+        carGroup.add(ins);
+      }
+    }
     for (const px of [-0.36, 0.36]) {
       const arm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 1.25), darkMat);
       arm.position.set(px, DIM.HVAC_MAX_Y - 0.02, -len * 0.34);
@@ -3635,16 +3703,49 @@ function createTrainCar(spec, index) {
     const shoe = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.04, 0.14), creamMat);
     shoe.position.set(0, DIM.HVAC_MAX_Y + 0.04, -len * 0.34);
     carGroup.add(shoe);
+
+    // Side roof resistor/cooling louvers
+    for (const lx of [-0.82, 0.82]) {
+      const louver = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 3.6), darkMat);
+      louver.position.set(lx, DIM.HVAC_MAX_Y - 0.20, len * 0.08);
+      carGroup.add(louver);
+    }
+
+    // Front cab brass grab-irons/handrails
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4b46c', metalness: 0.88, roughness: 0.24, envMapIntensity: 1.4 });
+    for (const gx of [-1.22, 1.22]) {
+      const grab = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 1.05, 6), brassMat);
+      grab.position.set(gx, DIM.CAR_FLOOR_Y + 0.88, frontZ + 0.10);
+      carGroup.add(grab);
+    }
+
+    // Underframe compressed air brake reservoirs
+    for (const tx of [-0.72, 0.72]) {
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.20, 1.85, 10), darkMat);
+      tank.rotation.x = Math.PI * 0.5;
+      tank.position.set(tx, DIM.CAR_FLOOR_Y - 0.28, 0.0);
+      carGroup.add(tank);
+    }
   }
 
-  // Rear red marker lamps on tail car
+  // Rear red marker lamps + soft additive halos + matching rear buffers on tail car
   if (index === CAR_SPECS.length - 1) {
     const tailMat = new THREE.MeshBasicMaterial({ color: '#ff3a30' });
+    const tailHaloMat = createProcGlowPlaneMaterial('#ff3828', 0.62);
+    const tailHaloGeo = new THREE.PlaneGeometry(0.85, 0.85);
     for (const tx of [-0.88, 0.88]) {
       const tLamp = new THREE.Mesh(new THREE.CircleGeometry(0.11, 10), tailMat);
       tLamp.rotation.y = Math.PI;
       tLamp.position.set(tx, 1.62, -len * 0.5 - 0.03);
       carGroup.add(tLamp);
+      const tHalo = new THREE.Mesh(tailHaloGeo, tailHaloMat);
+      tHalo.rotation.y = Math.PI;
+      tHalo.position.set(tx, 1.62, -len * 0.5 - 0.08);
+      carGroup.add(tHalo);
+      const rBuf = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.30, 10), darkMat);
+      rBuf.rotation.x = Math.PI * 0.5;
+      rBuf.position.set(tx, DIM.CAR_FLOOR_Y - 0.02, -len * 0.5 - 0.18);
+      carGroup.add(rBuf);
     }
   }
 
@@ -3699,6 +3800,9 @@ function computeTrainPhysics(t, headDist) {
   return trainPhys;
 }
 
+const _qSusp = new THREE.Quaternion();
+const _eSusp = new THREE.Euler();
+
 // Update train with strict 2-bogie chord alignment + real suspension roll/pitch/bounce!
 function updateTrain(headDist, t = simTime) {
   const phys = computeTrainPhysics(t, headDist);
@@ -3726,8 +3830,9 @@ function updateTrain(headDist, t = simTime) {
     const swayRoll = phys.roll + Math.sin(t * 2.1 + i * 1.4) * 0.004 * clamp(phys.v / 12.0, 0, 1);
     _mat4.makeBasis(_vR, _vU, _vF);
     _quat.setFromRotationMatrix(_mat4);
-    const qSusp = new THREE.Quaternion().setFromEuler(new THREE.Euler(phys.pitch, 0, swayRoll));
-    _quat.multiply(qSusp);
+    _eSusp.set(phys.pitch, 0, swayRoll);
+    _qSusp.setFromEuler(_eSusp);
+    _quat.multiply(_qSusp);
     _mat4.makeRotationFromQuaternion(_quat);
     _mat4.setPosition(_v1);
     car.group.matrixAutoUpdate = false;
@@ -3972,6 +4077,47 @@ const fillLight = new THREE.DirectionalLight('#9ab8cc', 0.58);
 fillLight.position.set(120, 140, 240);
 scene.add(fillLight);
 
+// Crisp alpine rim backlight opposing the golden sun for silhouette separation on pines, viaduct & train roof
+const rimLight = new THREE.DirectionalLight('#b4d2e8', 0.72);
+rimLight.position.set(-220, 165, -240);
+scene.add(rimLight);
+
+// Zero-texture real-time procedural IBL (PMREMGenerator) for realistic reflections on rails, enamel, brass & glass!
+try {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const envGeo = new THREE.SphereGeometry(20, 24, 16);
+  const envMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: { uSunDir: { value: SUN_VEC.clone().normalize() } },
+    vertexShader: /* glsl */`
+      varying vec3 vD;
+      void main() { vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: /* glsl */`
+      uniform vec3 uSunDir;
+      varying vec3 vD;
+      void main() {
+        float y = vD.y;
+        vec3 zenith  = vec3(0.16, 0.29, 0.44);
+        vec3 horizon = vec3(0.62, 0.69, 0.72);
+        vec3 ground  = vec3(0.08, 0.11, 0.09);
+        vec3 col = y >= 0.0 ? mix(horizon, zenith, pow(y, 0.55)) : mix(horizon * 0.45, ground, clamp(-y * 3.0, 0.0, 1.0));
+        float sunDot = max(dot(normalize(vD), normalize(uSunDir)), 0.0);
+        col += vec3(1.0, 0.85, 0.58) * (pow(sunDot, 12.0) * 0.55 + pow(sunDot, 120.0) * 2.2);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  envScene.add(new THREE.Mesh(envGeo, envMat));
+  const envRT = pmrem.fromScene(envScene, 0.04);
+  scene.environment = envRT.texture;
+  scene.environmentIntensity = 0.85;
+  envGeo.dispose();
+  envMat.dispose();
+  pmrem.dispose();
+} catch (_) {}
+
 // Atmosphere preset keyframes per zone
 const FOG_Z1 = new THREE.Color('#6a828b');
 const FOG_Z2 = new THREE.Color('#8ca0a4');
@@ -4050,6 +4196,13 @@ function updateAtmosphere(t) {
   sunLight.color.set('#ffdfa8').lerp(_color.set('#ffab6b'), sunset * (1.0 - twilight * 0.7));
   hemiLight.intensity = 1.42 * lerp(sunMul, 0.82, twilight);
   fillLight.intensity = 0.58 * lerp(sunMul, 0.65, twilight);
+  if (typeof rimLight !== 'undefined') {
+    rimLight.intensity = lerp(0.72 * sunMul, 0.42, twilight);
+    rimLight.color.set('#b4d2e8').lerp(_fogColA.set('#f2be92'), sunset * 0.45 * (1.0 - twilight));
+  }
+  if (scene.environment) {
+    scene.environmentIntensity = lerp(0.85, 0.14, tunnelDark) * lerp(1.0, 0.42, twilight);
+  }
   skyUniforms.uFogColor.value.copy(_fogCol);
   skyUniforms.uDim.value = lerp(1.0, 0.96, 1.0 - sunMul);
   skyUniforms.uSunset.value = sunset;
